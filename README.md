@@ -7,11 +7,9 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue.svg)](pyproject.toml)
 
-**The review layer that measures itself.**
-
-Every AI review tool can find bugs. Almost none can answer: *how good is the reviewing?* CodeErratum runs heterogeneous models against each other — an author-blind falsifier tries to tear every finding down, every human verdict is recorded, and the acceptance-rate dashboard feeds back into which model sits where. You don't just get a review; you get evidence of whether the review deserves your trust.
-
 **An errata sheet for code written by AI.**
+
+It reads a git diff and writes an `erratumReview.md` — not a list of comments for humans to skim, but a **work order another coding agent can execute directly**: exact location, expected behaviour, a concrete fix, an acceptance command.
 
 | The pain | What CodeErratum does about it |
 |---|---|
@@ -26,7 +24,7 @@ Every AI review tool can find bugs. Almost none can answer: *how good is the rev
 
 *The GIF above is a real run: 2 bugs planted (a hallucinated API + silent data loss), both caught; the falsifier tore down 5 false positives with counter-examples; human verdicts recorded at 50% acceptance. Reproduce it yourself: [`demo/seeded-bugs/`](demo/seeded-bugs/).*
 
-CodeErratum reads a git diff and writes a `erratumReview.md` — not a list of comments for humans to skim, but a **work order another coding agent can execute directly**: exact location, expected behavior, a concrete fix, and an acceptance command.
+**The review layer that measures itself.** Every AI review tool can find bugs. Almost none can answer *how good is the reviewing?* Heterogeneous models run against the same diff, an author-blind falsifier tries to tear every finding down, every human verdict is recorded — and the acceptance rate feeds back into which model sits where. You don't just get a review; you get evidence of whether the review deserves your trust.
 
 > Formerly known as `reviewCodeAgent` / `CrossCheck` / `Erratum`. The name was checked against the PyPI, npm and GitHub registries — none taken. Fallback name: `Snag`.
 
@@ -479,7 +477,13 @@ Full scope and acceptance criteria: [开发计划.md](开发计划.md) (Chinese)
 
 ## About the docs
 
-Internal product design, competitive and cost analysis, and architecture details are **not published with this repo**; they stay in a private local directory. This repo ships only the README, the development plan, examples and user docs.
+This repo ships the README, the development plan, examples and user docs. What stays
+outside is my working notebook: competitor cost analysis, pricing experiments,
+half-finished design drafts. Those change weekly and a good half of them have already
+been proven wrong — publishing them would present guesses as commitments.
+
+Anything that actually decides how the tool behaves ends up in the code, the tests or
+the development plan, and all three are here.
 
 ## Contributing
 
