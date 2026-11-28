@@ -3,6 +3,7 @@
 **English** | [简体中文](README.zh-CN.md)
 
 [![CI](https://github.com/a2012s/CodeErratum/actions/workflows/ci.yml/badge.svg)](https://github.com/a2012s/CodeErratum/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/a2012s/CodeErratum?color=purple)](https://github.com/a2012s/CodeErratum/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue.svg)](pyproject.toml)
 
@@ -38,7 +39,7 @@ Success criterion: sample 10 findings at random; at least 7 must be executed cor
 ## Status
 
 - **Phases 1–7 implemented and tested** (full regression suite + real-HTTP end-to-end + CI)
-- Commands: `review` (write the work order) / `pr` (post to a pull request) / `pr-collect` (read maintainer verdicts back off a PR) / `docs` (module map + signature drift) / `mcp` (stdio server for coding agents) / `ui` (local web UI) / `desktop` / `accept` / `reject` / `reconcile` (collect execution outcomes) / `resume` (continue a run without re-paying) / `eval` (offline scoring) / `suggest-rules` (rejection patterns → candidate rules) / `stats` / `compare`
+- Commands: `review` (write the work order) / `delegate-prepare` + `delegate-commit` (zero-config review driven by the host agent's own model) / `pr` (post to a pull request) / `pr-collect` (read maintainer verdicts back off a PR) / `docs` (module map + signature drift) / `mcp` (stdio server for coding agents) / `ui` (local web UI) / `desktop` / `accept` / `reject` / `reconcile` (collect execution outcomes) / `resume` (continue a run without re-paying) / `eval` (offline scoring) / `suggest-rules` (rejection patterns → candidate rules) / `stats` / `compare`
 - Written in Python ≥3.11; symbol-level review for Python, file-level for everything else; any OpenAI-compatible provider (cloud or local); `correctness` lens
 - Three review modes: `quick` (single model) / `dual` (two models + falsification) / `committee` (three models)
 - No Docker. Three environment variables get a single model running — including a local Ollama endpoint; multi-model uses one JSON config
@@ -369,7 +370,7 @@ seat; `--missed` scores a later batch against that corpus. These samples are wea
 a seeded manifest — use them to grow the denominator, not as ground truth.
 
 The two-bug seeded fixture is too small to rank review quality. For a real external
-denominator use [AACR-Bench](https://github.com/alibaba/aacr-bench) (150 PRs, 944
+denominator use [AACR-Bench](https://github.com/alibaba/aacr-bench) (151 PRs, 944
 expert-verified comments, 10 languages):
 
 ```bash

@@ -3,6 +3,7 @@
 [English](README.md) | **简体中文**
 
 [![CI](https://github.com/a2012s/CodeErratum/actions/workflows/ci.yml/badge.svg)](https://github.com/a2012s/CodeErratum/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/a2012s/CodeErratum?color=purple)](https://github.com/a2012s/CodeErratum/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue.svg)](pyproject.toml)
 
@@ -37,8 +38,8 @@
 
 ## 当前状态
 
-- **第一至六期已实现并通过测试**（完整回归套件 + 真实 HTTP 端到端验证 + CI）
-- 可用命令：`review`（出工单）/ `pr`（贴到 PR）/ `pr-collect`（回收 PR 侧裁决）/ `docs`（模块文档与签名漂移）/ `mcp`（给 agent 用的 stdio 服务）/ `ui`（本地图形界面）/ `desktop` / `accept` / `reject` / `reconcile`（回收执行结果）/ `resume`（续跑）/ `eval`（离线评测）/ `suggest-rules`（驳回模式转候选规范）/ `stats` / `compare`
+- **第一至七期已实现并通过测试**（完整回归套件 + 真实 HTTP 端到端验证 + CI）
+- 可用命令：`review`（出工单）/ `delegate-prepare` + `delegate-commit`（零配置审查，用宿主 agent 自己的模型）/ `pr`（贴到 PR）/ `pr-collect`（回收 PR 侧裁决）/ `docs`（模块文档与签名漂移）/ `mcp`（给 agent 用的 stdio 服务）/ `ui`（本地图形界面）/ `desktop` / `accept` / `reject` / `reconcile`（回收执行结果）/ `resume`（续跑）/ `eval`（离线评测）/ `suggest-rules`（驳回模式转候选规范）/ `stats` / `compare`
 - 实现语言 Python ≥3.11；Python 走符号级审查，其他语言走文件级；OpenAI 兼容 provider（云端或本地）；correctness 视角
 - 三种审查模式：`quick`（单模型）/ `dual`（双模型+证伪）/ `committee`（三模型）
 - 不依赖 Docker；单模型三环境变量即可跑通（含本地 Ollama），多模型用 JSON 配置
@@ -364,6 +365,17 @@ codeerratum suggest-rules --min 3 --append
 逐字保留、重复行跳过（幂等）、超过加载上限时拒绝写入并报出超出量，而不是写了再被截断。
 这是闭环数据第二次反哺审查——第一次是改路由分数，这一次是改提示词。
 
+两个 bug 的自造样本太小，不足以给审查质量排序。想要一个真实的外部基准，用
+[AACR-Bench](https://github.com/alibaba/aacr-bench)（151 个 PR、944 条专家标注、10 种语言）：
+
+```bash
+codeerratum eval --aacr v2 --json              # 首次下载后缓存在仓库外
+codeerratum eval --aacr-manifest bugs.json --json
+```
+
+数据集走 GitHub API 拉取（huggingface.co 在部分网络下不可达），不随仓库分发。读输出的
+时候注意：那份 manifest **只有正样本**，所以 **precision 只能当上界**，只有召回率可直接比较。
+
 ### 模块文档与签名漂移
 
 ```bash
@@ -374,15 +386,36 @@ codeerratum docs --check --strict  # CI 闸门：公开签名变了就 exit 1
 文档由 AST 生成、不经模型，所以它自己不会漂。漂移的定义是「公开 API 的形状变了」：
 行号会记录但从不比较——每次重构都报警的检查，一周之内就会被人关掉。
 
+### Agent Skill（零配置审查）
+
+[`skills/codeerratum/SKILL.md`](skills/codeerratum/SKILL.md) 让 coding agent 用**它自己的模型**
+做审查——不需要 CodeErratum 的 API key，也不需要配置文件。把目录拷进 agent 的 skill 目录
+（Claude Code 的 `.claude/skills/`、Codex、Cursor 等），或者直接让 agent 读这个文件。
+这个 skill 驱动两条 CLI 命令：
+
+```bash
+codeerratum delegate-prepare --repo /path/to/repo --diff HEAD~1   # 只出 prompt，不调模型
+codeerratum delegate-commit  --repo /path/to/repo --run-id <id> \
+    --reviews /tmp/reviews.json --out erratumReview.md            # 校验 + 落盘
+```
+
+`delegate-prepare` 为每个审查单元返回一段自包含 prompt 加上封闭的 `LLMReview` schema。
+宿主 agent 用自己的模型作答；`delegate-commit` 拿 diff 版本逐条校验锚点、把不合格的连同
+原因丢掉，然后写出与原生 run 同款的工单和反馈账本。MCP 侧对应 `delegate_prepare` /
+`delegate_commit`。
+
+**代价说清楚**：委派模式没有证伪轮，也没有多模型交叉比较，报告里会标注，不假装与
+`dual` 等价。
+
 ### MCP 服务
 
 ```bash
 codeerratum mcp --repo /path/to/repo
 ```
 
-stdio 上的 JSON-RPC，暴露八个工具：`review_diff` / `list_runs` / `get_finding` /
-`accept_finding` / `reject_finding` / `reconcile_report` / `get_stats` /
-`check_docs_drift`。注册成 stdio server，agent 就能在交活之前先审一遍自己的输出，
+stdio 上的 JSON-RPC，暴露十个工具：`delegate_prepare` / `delegate_commit` / `review_diff` /
+`list_runs` / `get_finding` / `accept_finding` / `reject_finding` / `reconcile_report` /
+`get_stats` / `check_docs_drift`。注册成 stdio server，agent 就能在交活之前先审一遍自己的输出，
 修完后回填 accepted/rejected，再读取采纳率与模型画像，不用切终端、不用复制粘贴。
 `accept_finding` / `reject_finding` 幂等；`reject_finding` 必须带原因；
 `reconcile_report` 默认读取仓库根的 `erratumReview.md`，并支持 `dry_run`。
