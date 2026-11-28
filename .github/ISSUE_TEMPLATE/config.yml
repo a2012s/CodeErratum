@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 提问 / 讨论 / 展示你做了什么
+    url: https://github.com/a2012s/CodeErratum/discussions
+    about: 「这东西在 X 上能跑吗」、用法讨论、以及你拿它做了什么 —— 这类内容更适合 Discussions 而不是 issue
+  - name: 开发环境、测试基线、代码约定
+    url: https://github.com/a2012s/CodeErratum/blob/main/CONTRIBUTING.md
+    about: 提 PR 之前先看这个，尤其是「新测试要能先失败」那条

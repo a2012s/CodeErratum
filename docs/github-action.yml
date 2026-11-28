@@ -25,7 +25,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      - uses: a2012s/CodeErratum@main
+      - uses: a2012s/CodeErratum@v0.7.9
         with:
           models: ${{ secrets.CODEERRATUM_MODELS }}
           mode: dual

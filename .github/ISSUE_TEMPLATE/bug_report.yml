@@ -1,0 +1,51 @@
+name: 装不上 / 跑崩了
+description: 安装失败、命令报错、输出异常、UI 打不开
+title: "[bug] "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: 发生了什么
+      description: 期望结果与实际结果
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: 复现步骤
+      description: 从装到崩的完整命令序列，能一行行照抄最好
+      render: shell
+      placeholder: |
+        pip install codeerratum==0.7.9
+        cd /path/to/repo
+        codeerratum review --diff HEAD~1
+    validations:
+      required: true
+
+  - type: textarea
+    id: error
+    attributes:
+      label: 完整报错
+      description: 贴 traceback 全文，不要只贴最后一行
+      render: shell
+    validations:
+      required: true
+
+  - type: input
+    id: env
+    attributes:
+      label: 环境
+      description: 操作系统、Python 版本、安装方式（pip / uv / 源码 / 桌面版）
+      placeholder: macOS 15 arm64 / Python 3.12.4 / pip
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: 版本
+      description: 输出 `codeerratum --version`
+    validations:
+      required: true

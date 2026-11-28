@@ -16,9 +16,18 @@
   镜像下载（HF 在多个网络下不可达），转成 CodeErratum bug manifest；`eval --aacr v2`
   / `--aacr-manifest` 可评分。只保留锚定在新增行且属于代码缺陷/安全/性能的 comment；
   manifest 自带 `precision_upper_bound` 标记——正样本集没有完备负例，precision 只能当上界，
-  recall 才可比。数据集不入库，缓存在仓库外。
+  recall 才可比。  数据集不入库，缓存在仓库外。
+- **分发与协作入口**：`pyproject.toml` 补 `project.urls`、keywords 与 classifiers，
+  description 改为英文摘要（PyPI 搜索只吃这一个字段），打包产物用 `twine check --strict`
+  校验；新增 `CONTRIBUTING.md`、issue 模板（`wrong_finding` / `bug_report` /
+  `feature_request`）与 PR 模板；README 中英文首屏加「痛点 → 方案」对照表与反馈入口；
+  仓库补齐 topics。首次打 `v0.7.9` tag 并按 tag 建 Release，`action.yml` 才能被 pin。
+- **修 `delegate-commit` 相对 `--out` 落错目录**：`out.resolve()` 按**调用方 cwd** 解析，
+  而 `review` 是按被审仓库根解析的。`--repo /path/to/repo` 的存在前提就是 cwd 不是它，
+  于是默认的 `erratumReview.md` 会写进宿主 agent 当前所在目录（跑测试时直接覆盖了
+  本仓库自己那份产物）。改为与 `execute_review` 一致：相对路径挂到 `repo_root` 下。
 
-全量 **743 passed / 0 failed**，`ruff check .` 与 `ruff format --check .` 全绿。
+全量 **744 passed / 0 failed**，`ruff check .` 与 `ruff format --check .` 全绿。
 
 ## [0.7.8] — 2026-11-28
 

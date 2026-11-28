@@ -12,6 +12,15 @@ Every AI review tool can find bugs. Almost none can answer: *how good is the rev
 
 **An errata sheet for code written by AI.**
 
+| The pain | What CodeErratum does about it |
+|---|---|
+| Your agent says "LGTM" on code it just wrote for you | A *different* model family, blind to who wrote it, hunts for defects in the same diff |
+| Review output is prose you have to interpret | A work order with exact anchor, expected behaviour, a concrete fix, and an acceptance command — another agent executes it as-is |
+| Two reviewers agree, and both are wrong | Heterogeneous models cross-check; an author-blind falsifier must attack every finding with a counter-example, or the finding dies |
+| Nobody knows whether the reviewer is any good | Every human verdict is recorded; seeded-bug recall, false-kill rate and acceptance rate drive which model sits where |
+| Comments land on lines that shifted | Anchors are validated against the diff revision's blob; a mismatch is rejected, never posted |
+| Setup starts with "get an API key" | Zero-config delegation: your existing coding agent's own model does the review — no key, no endpoint |
+
 <p align="center"><img src="docs/seeded-bug-demo.gif" alt="Seeded-bug experiment: 2 planted bugs, falsifier kills 5 false positives, acceptance-rate dashboard" width="640"></p>
 
 *The GIF above is a real run: 2 bugs planted (a hallucinated API + silent data loss), both caught; the falsifier tore down 5 false positives with counter-examples; human verdicts recorded at 50% acceptance. Reproduce it yourself: [`demo/seeded-bugs/`](demo/seeded-bugs/).*
@@ -461,6 +470,16 @@ Full scope and acceptance criteria: [开发计划.md](开发计划.md) (Chinese)
 ## About the docs
 
 Internal product design, competitive and cost analysis, and architecture details are **not published with this repo**; they stay in a private local directory. This repo ships only the README, the development plan, examples and user docs.
+
+## Contributing
+
+Issues and pull requests are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md) for dev setup and the test baseline.
+
+- **[Report a wrong finding](https://github.com/a2012s/CodeErratum/issues/new?template=wrong_finding.yml)** — the most valuable bug report this project can get. Attach the `erratumReview.md` and the diff it came from.
+- **[Something crashed / won't install](https://github.com/a2012s/CodeErratum/issues/new?template=bug_report.yml)**
+- **[Ideas and questions](https://github.com/a2012s/CodeErratum/discussions)** — "does this work on X", what you built with it, why you'd never use it.
+
+If you only do one thing: run it on one of your own repositories and tell me which findings were wrong. That single data point is worth more than a star.
 
 ## License
 

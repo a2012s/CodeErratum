@@ -34,8 +34,8 @@ inputs:
     description: Token used to post comments. Needs pull-requests:write.
     default: ${{ github.token }}
   pip-spec:
-    description: Where to install codeerratum from — pin a tag in real use
-    default: "git+https://github.com/a2012s/CodeErratum@main"
+    description: Where to install codeerratum from — pinned to a tag so a review is reproducible
+    default: "git+https://github.com/a2012s/CodeErratum@v0.7.9"
 
 runs:
   using: composite

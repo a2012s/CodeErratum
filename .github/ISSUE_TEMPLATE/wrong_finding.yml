@@ -1,0 +1,65 @@
+name: 报一条报错的 finding
+description: 审查给出的 finding 是错的、锚点对不上、或者改法不成立。这是本项目最有价值的反馈。
+title: "[wrong finding] "
+labels: ["wrong-finding"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        审查工具的失败模式是它唯一值得研究的东西。请尽量把下面填全 ——
+        缺了 diff 或工单原文，这条报告就没法复现，只能当情绪记录。
+
+  - type: textarea
+    id: finding
+    attributes:
+      label: 那条 finding 的原文
+      description: 从 `erratumReview.md` 里直接粘贴（含锚点、claim、detail、suggestion）
+      render: markdown
+    validations:
+      required: true
+
+  - type: textarea
+    id: why-wrong
+    attributes:
+      label: 为什么它是错的
+      description: 选一种并说明 —— 假阳性（代码其实没问题）/ 定位错了 / 改法不成立 / 建议本身有 bug
+      placeholder: |
+        例：这段代码的 except 分支只处理 OSError，但上游会抛 ValueError，
+        所以模型说的「吞掉异常」并不成立。
+    validations:
+      required: true
+
+  - type: textarea
+    id: diff
+    attributes:
+      label: 产生它的 diff
+      description: |
+        能提交到公开仓库就贴 `git diff HEAD~1`；不能公开就贴一段最小复现，
+        或者只描述改动性质（新增函数 / 修改分支条件 / 重命名）。
+      render: shell
+    validations:
+      required: true
+
+  - type: input
+    id: mode
+    attributes:
+      label: 运行模式与模型
+      description: 例如 `dual` + `gpt-4o` / `claude-sonnet-4.5`；委派模式请写 `delegate` 并注明宿主 agent
+      placeholder: dual + model-a / model-b
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: 版本
+      description: 输出 `codeerratum --version`
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: share
+    attributes:
+      label: 可否公开
+      options:
+        - label: 允许把这条 diff 与工单片段放进仓库的回归样本（会脱敏，不放私有路径）

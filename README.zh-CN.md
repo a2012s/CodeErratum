@@ -12,6 +12,15 @@
 
 **给 AI 写的代码开一张勘误表。**
 
+| 你遇到的问题 | CodeErratum 的做法 |
+|---|---|
+| AI 刚写完的代码，同一个 AI 说「没问题」 | 换成**另一个模型家族**、且不告诉它作者是谁，去同一个 diff 里找缺陷 |
+| 审查结果是散文，得自己解读 | 给一张工单：精确锚点、期望行为、具体改法、验收命令 —— 另一个 AI 能照着直接执行 |
+| 两个审查者都同意，然后两个都错了 | 异构模型交叉验证；与作者无关的证伪者必须用反例拆掉每条 finding，拆不掉才留下 |
+| 没人知道这个审查者到底行不行 | 每个人工裁决都落账；种 bug 召回率、误杀率、采纳率反过来决定模型怎么排班 |
+| 评论贴到已经移位的行上 | 锚点按 diff 版本的 git blob 校验，对不上就拒收，不会发出去 |
+| 上手第一步是「先买一个 API key」 | 零配置委派：直接用你现有 coding agent 的模型跑审查，不需要 key 和端点 |
+
 <p align="center"><img src="docs/seeded-bug-demo.gif" alt="种 bug 对照实验：埋 2 个 bug，证伪者拆掉 5 条假阳性，采纳率仪表盘" width="640"></p>
 
 *上面动图来自一次真实运行：埋了 2 个 bug（幻觉 API + 静默丢数据），全部抓到；证伪者用反例拆掉 5 条假阳性；人工裁决采纳率 50%，全部记录在案。复现步骤见 [`demo/seeded-bugs/`](demo/seeded-bugs/)。*
@@ -419,6 +428,16 @@ codeerratum review --diff HEAD~1
 ## 文档说明
 
 内部产品设计、竞品与成本分析、技术架构细节**不随本仓库发布**，保存在本地私有目录。本仓库只公开 README、开发计划、示例与用户文档。
+
+## 参与
+
+欢迎提 issue 和 PR，开发环境与测试基线见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+
+- **[报一条报错的 finding](https://github.com/a2012s/CodeErratum/issues/new?template=wrong_finding.yml)** —— 这个项目能收到的最有价值的 bug 报告。请附上 `erratumReview.md` 和产生它的 diff。
+- **[装不上 / 跑崩了](https://github.com/a2012s/CodeErratum/issues/new?template=bug_report.yml)**
+- **[想法与提问](https://github.com/a2012s/CodeErratum/discussions)** —— 「这东西在 X 上能跑吗」、你用它做了什么、以及你为什么不会用它。
+
+如果只做一件事：拿它跑一个你自己的仓库，然后告诉我哪几条 finding 是错的。这一条信息比一个 star 有用得多。
 
 ## 许可
 
