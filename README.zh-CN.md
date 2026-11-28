@@ -45,6 +45,15 @@
 
 ## 安装
 
+当工具用，一条命令，不用 clone：
+
+```bash
+uv tool install git+https://github.com/a2012s/CodeErratum@v0.7.9
+codeerratum --version
+```
+
+要改代码：
+
 ```bash
 git clone git@github.com:a2012s/CodeErratum.git
 cd CodeErratum
@@ -59,9 +68,9 @@ python3.11 -m venv .venv && .venv/bin/pip install -e ".[dev]"
 .venv/bin/codeerratum --version
 ```
 
-> PyPI 尚未发布，`pip install codeerratum` 现在不可用；装完 `uv sync` 后 `codeerratum` 就在 `.venv/bin/` 里。
+> PyPI 尚未发布，`pip install codeerratum` 现在不可用；`uv tool install` 那条能装，但每次升级要重新指定 tag。
 >
-> 想要桌面窗口，把 `.[desktop]` 一起装上：`uv sync --extra dev --extra desktop`（只多一个 `pywebview`，不装 Chromium）。
+> 想要桌面窗口，把 `.[desktop]` 一起装上：`uv sync --extra dev --extra desktop`（只多一个 `pywebview`，不装 Chromium）。已经打好的 macOS / Windows 包挂在 [最新 Release](https://github.com/a2012s/CodeErratum/releases/latest) 上。
 
 ## 配置
 

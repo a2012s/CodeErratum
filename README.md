@@ -45,6 +45,15 @@ Success criterion: sample 10 findings at random; at least 7 must be executed cor
 
 ## Install
 
+Install it as a tool — one command, no clone:
+
+```bash
+uv tool install git+https://github.com/a2012s/CodeErratum@v0.7.9
+codeerratum --version
+```
+
+Working on the code instead:
+
 ```bash
 git clone git@github.com:a2012s/CodeErratum.git
 cd CodeErratum
@@ -59,9 +68,9 @@ python3.11 -m venv .venv && .venv/bin/pip install -e ".[dev]"
 .venv/bin/codeerratum --version
 ```
 
-> Not on PyPI yet — `pip install codeerratum` will not work today. After `uv sync` the command lives in `.venv/bin/`.
+> Not on PyPI yet — `pip install codeerratum` will not work today.
 >
-> For the desktop window, add the extra: `uv sync --extra dev --extra desktop` (one dependency, `pywebview`; no Chromium).
+> For the desktop window, add the extra: `uv sync --extra dev --extra desktop` (one dependency, `pywebview`; no Chromium). Prebuilt macOS / Windows bundles are attached to [the latest release](https://github.com/a2012s/CodeErratum/releases/latest).
 
 ## Configuration
 
