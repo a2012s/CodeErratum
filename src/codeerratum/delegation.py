@@ -348,7 +348,10 @@ def commit_review(
         "Delegated run: findings came from the host agent's model, not a configured provider."
     ]
 
-    out_path = out.resolve() if out else None
+    # A relative --out belongs to the repository under review, not to wherever the
+    # host agent happens to be sitting: `--repo` exists precisely because the two
+    # differ, and execute_review already resolves it this way.
+    out_path = None if out is None else (out if out.is_absolute() else repo_root / out)
     ts = datetime.now(UTC).isoformat(timespec="seconds")
     markdown = write_run_ledger(run_dir, collection, calls, [], ts, out_path)
     store = store_for(repo_root)

@@ -157,3 +157,29 @@ def test_llm_review_schema_is_stable() -> None:
     assert Lens("correctness") == Lens.CORRECTNESS
     assert DefectCategory("boundary") == DefectCategory.BOUNDARY
     assert "P1" in Severity.__args__  # type: ignore[attr-defined]
+
+
+def test_relative_out_lands_in_the_reviewed_repo(tmp_path: Path, monkeypatch) -> None:
+    """--repo exists because cwd is usually not the repo under review.
+
+    The default --out is the relative "erratumReview.md". Resolving it against the
+    caller's cwd writes the work order somewhere nobody looks — and, from a test
+    run, into this project's own tracked erratumReview.md.
+    """
+    (tmp_path / "repo").mkdir()
+    repo = _repo(tmp_path / "repo")
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+
+    prepared = delegation.prepare_review(repo, diff_spec="HEAD")
+    task = prepared.units[0]
+    delegation.commit_review(
+        repo,
+        prepared.run_id,
+        {task["unit_id"]: _llm_review(task["file"], task["anchor_hint"])},
+        out=Path("work-order.md"),
+    )
+
+    assert (repo / "work-order.md").exists()
+    assert not (elsewhere / "work-order.md").exists()
