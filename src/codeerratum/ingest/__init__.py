@@ -1,6 +1,7 @@
 from .git import (
     EMPTY_TREE_SHA1,
     DiffError,
+    changed_lines_of,
     detect_language,
     get_commit,
     get_diff,
@@ -18,6 +19,7 @@ from .git import (
 __all__ = [
     "EMPTY_TREE_SHA1",
     "DiffError",
+    "changed_lines_of",
     "detect_language",
     "get_commit",
     "get_diff",

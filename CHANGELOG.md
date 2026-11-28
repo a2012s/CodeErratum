@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.7.9] — 2026-11-29
+
+借鉴 `alibaba/open-code-review` 的三项高价值能力，均先写回归测试并在旧实现上确认失败：
+
+- **零配置委派审查**：新增 `delegate-prepare` / `delegate-commit`（MCP 同名工具
+  `delegate_prepare` / `delegate_commit`）。宿主 agent（Claude Code / Codex / Cursor）
+  用自己的模型审查，不需要 CodeErratum 的 API key 或配置文件——这是此前最大的转化门槛。
+  prepare 只切单元 + 构造与原生审查逐字相同的 prompt（含 `LLMReview` schema），
+  不触发任何模型调用；commit 复用 `convert_findings` 校验锚点、去重、落盘同款工单与
+  反馈账本。未做证伪轮与多模型比较，报告里明确标注，不假装与原生 dual 等价。
+- **Agent Skill**：`skills/codeerratum/SKILL.md`，宿主 agent 可直接照做（选模式 →
+  按 schema 填 findings → commit）；README 补安装方式与更新后的 MCP 工具清单。
+- **外部 benchmark 对齐**：新增 `aacr.py`，按需从 `alibaba/aacr-bench` 的 GitHub
+  镜像下载（HF 在多个网络下不可达），转成 CodeErratum bug manifest；`eval --aacr v2`
+  / `--aacr-manifest` 可评分。只保留锚定在新增行且属于代码缺陷/安全/性能的 comment；
+  manifest 自带 `precision_upper_bound` 标记——正样本集没有完备负例，precision 只能当上界，
+  recall 才可比。数据集不入库，缓存在仓库外。
+
+全量 **743 passed / 0 failed**，`ruff check .` 与 `ruff format --check .` 全绿。
+
 ## [0.7.8] — 2026-11-28
 
 补上上一轮留下的两个边界，均先在旧实现上验证测试失败：

@@ -17,7 +17,9 @@ import typer
 from rich.console import Console
 
 from . import __version__
+from . import aacr as _aacr
 from . import eval as _eval
+from .delegation import DelegationError, commit_review, prepare_review
 from .i18n import t
 from .pipeline import (
     HOUSE_RULES_FILE,
@@ -209,6 +211,67 @@ def review(
     if outcome.collection.comparison:
         console.print(f"Comparison: {outcome.collection.comparison}")
     console.print(f"Artifacts: {outcome.run_dir}")
+    _enforce_gate(outcome.collection, fail_on_blocking)
+
+
+@app.command()
+def delegate_prepare(
+    diff: str = typer.Option("HEAD~1", "--diff", help="Git revspec, same as `review`"),
+    repo: Path = typer.Option(Path("."), "--repo", help="Repository root"),
+    path: str = typer.Option("", "--path", help="Limit to a git pathspec"),
+    whitespace: WhitespaceMode = typer.Option(WhitespaceMode.KEEP, "--whitespace"),
+    max_units: int | None = typer.Option(None, "--max-units", help="0 = every unit"),
+    include_non_code: bool = typer.Option(False, "--include-non-code"),
+) -> None:
+    """Prepare review prompts WITHOUT any model config — for coding agents.
+
+    Prints one JSON object: run_id plus one prompt per unit. Fill the LLMReview
+    schema with your own model, then call `delegate-commit`. No API key, no
+    config file, no provider call happens here.
+    """
+    try:
+        prepared = prepare_review(
+            repo.resolve(),
+            diff_spec=diff,
+            paths=path,
+            whitespace=whitespace.value,
+            max_units=max_units,
+            include_non_code=include_non_code,
+        )
+    except (NoChanges, NotARepository, DiffFailed) as exc:
+        console.print(f"[red]Error: {exc}[/red]")
+        raise typer.Exit(1) from exc
+    typer.echo(json.dumps(prepared.to_dict(), ensure_ascii=False, indent=2))
+
+
+@app.command()
+def delegate_commit(
+    run_id: str = typer.Option("", "--run-id", help="Run id printed by delegate-prepare"),
+    reviews: Path = typer.Option(..., "--reviews", help="JSON file: {unit_id: LLMReview}"),
+    repo: Path = typer.Option(Path("."), "--repo", help="Repository root"),
+    out: Path = typer.Option(Path("erratumReview.md"), "--out", "-o", help="Output markdown path"),
+    fail_on_blocking: bool = typer.Option(False, "--fail-on-blocking"),
+) -> None:
+    """Validate and persist findings produced by the host agent's model."""
+    if not run_id:
+        console.print("[red]Error: --run-id is required[/red]")
+        raise typer.Exit(1)
+    try:
+        payload = json.loads(reviews.read_text(encoding="utf-8"))
+        if not isinstance(payload, dict):
+            raise DelegationError("--reviews must be a JSON object keyed by unit id")
+        outcome = commit_review(repo.resolve(), run_id, payload, out=out)
+    except (OSError, ValueError) as exc:
+        console.print(f"[red]Error reading reviews: {exc}[/red]")
+        raise typer.Exit(1) from exc
+    except DelegationError as exc:
+        console.print(f"[red]Error: {exc}[/red]")
+        raise typer.Exit(1) from exc
+    except (NoChanges, NotARepository) as exc:
+        console.print(f"[red]Error: {exc}[/red]")
+        raise typer.Exit(1) from exc
+    console.print(f"[green]Wrote {outcome.out_path or outcome.run_dir / 'review.md'}[/green]")
+    console.print(f"Findings: {len(outcome.collection.findings)} | Artifacts: {outcome.run_dir}")
     _enforce_gate(outcome.collection, fail_on_blocking)
 
 
@@ -1039,6 +1102,12 @@ def eval_command(
     seeded: Path | None = typer.Option(
         None, "--seeded", help="种 bug 清单（JSON），测召回率与证伪误杀"
     ),
+    aacr_version: str = typer.Option(
+        "", "--aacr", help="用 AACR-Bench 外部真值评分：v1 / v2（按需下载，不入库）"
+    ),
+    aacr_manifest: Path | None = typer.Option(
+        None, "--aacr-manifest", help="已转换好的 AACR-Bench bug 清单（跳过下载与转换）"
+    ),
     export: Path | None = typer.Option(
         None, "--export", help="把待标注数据写成 JSONL 后退出（refuted 行的 human 留空待回填）"
     ),
@@ -1127,6 +1196,28 @@ def eval_command(
             )
         else:
             payload["seeded"] = _eval.score_seeded(collections, bugs)
+
+    if aacr_version or aacr_manifest:
+        try:
+            if aacr_manifest:
+                manifest = aacr_manifest
+            else:
+                dataset = _aacr.fetch(version=aacr_version or "v2")
+                manifest = _aacr.convert(dataset, dataset.with_name("bugs.json"))
+            bugs = _eval.load_seeded_bugs(manifest)
+        except (_aacr.AacrError, OSError, ValueError) as exc:
+            console.print(f"[red]AACR-Bench 数据不可用：{exc}[/red]")
+            raise typer.Exit(1) from exc
+        collections = _scored_runs()
+        scored = _eval.score_seeded(collections, bugs) if collections else None
+        payload["aacr"] = {
+            "dataset": "alibaba/aacr-bench",
+            "manifest": str(manifest),
+            "precision_is_upper_bound": True,
+            **({"score": scored} if scored else {}),
+        }
+        if not collections:
+            warnings.append("AACR-Bench manifest prepared, but no run ledger to score yet")
 
     try:
         if labels:

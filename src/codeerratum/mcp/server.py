@@ -19,6 +19,7 @@ import sys
 from pathlib import Path
 from typing import IO, Any
 
+from ..delegation import DelegationError, commit_review, prepare_review
 from ..pipeline import (
     ConfigError,
     DiffFailed,
@@ -32,6 +33,55 @@ from ..pipeline import (
 PROTOCOL_VERSION = "2024-11-05"
 
 TOOLS: list[dict] = [
+    {
+        "name": "delegate_prepare",
+        "description": (
+            "Zero-config first half of a review: split the diff and return one exact "
+            "review prompt per unit, WITHOUT calling any model or requiring an API key. "
+            "Fill each unit's LLMReview schema with YOUR OWN model, then call "
+            "delegate_commit with {unit_id: review} to get the work order."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "repo": {"type": "string", "description": "Repository absolute path."},
+                "diff": {"type": "string", "description": "Git revspec. Default HEAD~1."},
+                "paths": {"type": "string", "description": "Git pathspec to narrow the diff."},
+                "whitespace": {
+                    "type": "string",
+                    "enum": ["keep", "eol", "change", "all"],
+                    "default": "keep",
+                },
+                "max_units": {
+                    "type": "integer",
+                    "description": "0 = every unit; omit = auto cap (60).",
+                },
+                "include_non_code": {"type": "boolean", "default": False},
+            },
+        },
+    },
+    {
+        "name": "delegate_commit",
+        "description": (
+            "Second half of a delegated review. Takes {unit_id: LLMReview} produced by "
+            "the host agent's own model, validates anchors against the diff revision, "
+            "clusters findings and writes the same work order + feedback ledger a "
+            "normal review produces."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "repo": {"type": "string", "description": "Repository absolute path."},
+                "run_id": {"type": "string", "description": "run_id from delegate_prepare."},
+                "reviews": {
+                    "type": "object",
+                    "description": "Map of unit_id -> LLMReview object (findings + summary).",
+                    "additionalProperties": {"type": "object"},
+                },
+            },
+            "required": ["run_id", "reviews"],
+        },
+    },
     {
         "name": "review_diff",
         "description": (
@@ -458,7 +508,59 @@ def _tool_check_docs_drift(args: dict) -> dict:
     return _text(json.dumps(payload, ensure_ascii=False, indent=2))
 
 
+def _tool_delegate_prepare(args: dict) -> dict:
+    try:
+        prepared = prepare_review(
+            _root(args),
+            diff_spec=str(args.get("diff") or "HEAD~1"),
+            paths=str(args.get("paths") or ""),
+            whitespace=str(args.get("whitespace") or "keep"),
+            max_units=(
+                _as_int(args["max_units"], 0, minimum=0, maximum=500)
+                if args.get("max_units") is not None
+                else None
+            ),
+            include_non_code=_as_bool(args.get("include_non_code"), False),
+        )
+    except NoChanges as exc:
+        return _text(f"没有可审查的变更：{exc}")
+    except (NotARepository, DelegationError) as exc:
+        return _error(str(exc))
+    return _text(
+        json.dumps(
+            {
+                "run_id": prepared.run_id,
+                "commit": prepared.commit,
+                "units": prepared.units,
+                "notes": prepared.notes,
+                "instruction": (
+                    "For each unit, answer ONLY the JSON object described by `schema`, "
+                    "using YOUR OWN model. Then call delegate_commit with "
+                    "{run_id, reviews: {unit_id: your_object}}."
+                ),
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+    )
+
+
+def _tool_delegate_commit(args: dict) -> dict:
+    run_id = str(args.get("run_id") or "").strip()
+    reviews = args.get("reviews")
+    if not run_id or not isinstance(reviews, dict):
+        return _error("delegate_commit needs run_id and reviews (object keyed by unit id)")
+    try:
+        outcome = commit_review(_root(args), run_id, reviews)
+    except DelegationError as exc:
+        return _error(str(exc))
+    trailer = f"\n\n---\n运行产物：`{outcome.run_dir}`"
+    return _text(outcome.markdown + trailer)
+
+
 _HANDLERS = {
+    "delegate_prepare": _tool_delegate_prepare,
+    "delegate_commit": _tool_delegate_commit,
     "review_diff": _tool_review_diff,
     "list_runs": _tool_list_runs,
     "get_finding": _tool_get_finding,

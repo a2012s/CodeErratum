@@ -350,6 +350,19 @@ accepted finding reported by only one seated model into a miss sample for every 
 seat; `--missed` scores a later batch against that corpus. These samples are weaker than
 a seeded manifest — use them to grow the denominator, not as ground truth.
 
+The two-bug seeded fixture is too small to rank review quality. For a real external
+denominator use [AACR-Bench](https://github.com/alibaba/aacr-bench) (150 PRs, 944
+expert-verified comments, 10 languages):
+
+```bash
+codeerratum eval --aacr v2 --json     # downloads once, caches outside the repo
+codeerratum eval --aacr-manifest bugs.json --json
+```
+
+The dataset is fetched from GitHub's API (huggingface.co is unreachable on some
+networks) and never vendored here. Read the output carefully: the positive-only
+manifest makes **precision an upper bound**; only recall is directly comparable.
+
 [`.github/workflows/seeded.yml`](.github/workflows/seeded.yml) runs the fixture **nightly**,
 not per PR: a seeded score requires a real (paid) review with model credentials. It needs
 one repository secret, `SEEDED_MODEL_CONFIG`, holding the pinned roster JSON. Only model
@@ -366,15 +379,36 @@ Generated from the AST, not by a model, so the docs cannot drift on their own. D
 "the public API shape changed": line numbers are recorded for navigation but never compared,
 because a check that fires on every refactor is a check nobody keeps switched on.
 
+### Agent Skill (zero-config review)
+
+[`skills/codeerratum/SKILL.md`](skills/codeerratum/SKILL.md) lets a coding agent
+review with **its own model** — no CodeErratum API key, no config file. Copy the
+folder into your agent's skill directory (Claude Code `.claude/skills/`, Codex,
+Cursor, etc.), or point the agent at the file. The skill drives two CLI commands:
+
+```bash
+codeerratum delegate-prepare --repo /path/to/repo --diff HEAD~1   # prompts, no model call
+codeerratum delegate-commit  --repo /path/to/repo --run-id <id> \
+    --reviews /tmp/reviews.json --out erratumReview.md            # validate + write
+```
+
+`delegate-prepare` returns one self-contained prompt per review unit plus the
+closed `LLMReview` schema. The host agent answers with its own model;
+`delegate-commit` validates every anchor against the diff revision, drops bad
+items with reasons, and writes the same work order and feedback ledger as a
+native run. The MCP equivalents are `delegate_prepare` / `delegate_commit`.
+
 ### MCP server
 
 ```bash
 codeerratum mcp --repo /path/to/repo
 ```
 
-JSON-RPC over stdio, four tools: `review_diff`, `list_runs`, `get_finding`,
-`check_docs_drift`. Register it as a stdio server and the agent can review its own output
-before handing it back — no shell round-trip, no copy-paste:
+JSON-RPC over stdio. Tools: `delegate_prepare`, `delegate_commit`, `review_diff`,
+`list_runs`, `get_finding`, `accept_finding`, `reject_finding`,
+`reconcile_report`, `get_stats`, `check_docs_drift`. Register it as a stdio server
+and the agent can review its own output before handing it back — no shell
+round-trip, no copy-paste:
 
 ```json
 {

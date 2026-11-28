@@ -44,6 +44,8 @@ def test_notifications_get_no_response():
 def test_tools_list_exposes_every_tool_with_a_schema():
     tools = call("tools/list")["result"]["tools"]
     assert [t["name"] for t in tools] == [
+        "delegate_prepare",
+        "delegate_commit",
         "review_diff",
         "list_runs",
         "get_finding",

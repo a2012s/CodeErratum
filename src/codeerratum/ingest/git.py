@@ -655,6 +655,17 @@ def _changed_lines(hunk: Hunk):
             new += 1
 
 
+def changed_lines_of(unit) -> list[tuple[int, str]]:
+    """(new_line_no, text) for every added line of a review unit.
+
+    Public wrapper around ``_changed_lines`` so callers outside ingest do not
+    have to re-implement unified-diff line counting. ``hunk.new_start`` is the
+    context window start, not the first changed line — using it as an anchor
+    hint yields a mismatch even for a correct finding.
+    """
+    return [(line, text) for hunk in unit.hunks for line, text in _changed_lines(hunk)]
+
+
 _TAG_WORD = re.compile(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])")
 _RISK_VOCAB: tuple[tuple[frozenset[str], str], ...] = (
     (
