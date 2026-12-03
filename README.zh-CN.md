@@ -374,6 +374,10 @@ codeerratum eval --aacr-manifest bugs.json --json
 数据集走 GitHub API 拉取（huggingface.co 在部分网络下不可达），不随仓库分发。读输出的
 时候注意：那份 manifest **只有正样本**，所以 **precision 只能当上界**，只有召回率可直接比较。
 
+**首次外部读数（2026-12-03）**：7 个 PR 的试点（25 条锚定标注，委派模式由宿主 agent 出
+findings）拿到 **召回率 12%（3/25）**、**precision ≤ 37.5%（3/8）**。样本小、自跑、且绑定
+该模式——只是起点，不能拿去和公开数字排行。
+
 ### 模块文档与签名漂移
 
 ```bash

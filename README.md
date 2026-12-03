@@ -380,6 +380,11 @@ The dataset is fetched from GitHub's API (huggingface.co is unreachable on some
 networks) and never vendored here. Read the output carefully: the positive-only
 manifest makes **precision an upper bound**; only recall is directly comparable.
 
+**First external reading (2026-12-03):** a 7-PR pilot (25 anchored labels, delegation
+mode with the host agent as reviewer) scored **recall 12% (3/25)** and **precision ≤
+37.5% (3/8)**. Small, self-run and mode-specific — a starting point, not a ranking
+against published numbers.
+
 [`.github/workflows/seeded.yml`](.github/workflows/seeded.yml) runs the fixture **nightly**,
 not per PR: a seeded score requires a real (paid) review with model credentials. It needs
 one repository secret, `SEEDED_MODEL_CONFIG`, holding the pinned roster JSON. Only model
