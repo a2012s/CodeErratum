@@ -7,6 +7,7 @@ better product (suppressed false positives) and resume-ready evidence (stats).
 from __future__ import annotations
 
 import json
+import math
 import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -20,6 +21,17 @@ from ..models.finding import UNIT_FAILURE_REASONS
 # table never grows beyond MAX_ROWS regardless of how long the process lives.
 UNIT_CACHE_TTL_DAYS = 120
 UNIT_CACHE_MAX_ROWS = 20_000
+
+
+def wilson_interval(successes: int, trials: int, z: float = 1.96) -> tuple[float, float] | None:
+    """95% Wilson interval for a rate; ``None`` when nobody has decided yet."""
+    if trials < 1:
+        return None
+    p = successes / trials
+    denom = 1 + z * z / trials
+    centre = (p + z * z / (2 * trials)) / denom
+    half = z * math.sqrt(p * (1 - p) / trials + z * z / (4 * trials * trials)) / denom
+    return (max(0.0, centre - half), min(1.0, centre + half))
 
 
 class ReviewStore:
@@ -529,6 +541,8 @@ class ReviewStore:
             "accepted": accepted,
             "rejected": rejected,
             "acceptance_rate": round(accepted / decided, 3) if decided else None,
+            "verdicts_total": decided,
+            "acceptance_ci95": wilson_interval(accepted, decided),
             "by_category": [dict(r) for r in by_category],
             "by_model": [dict(r) for r in by_model],
             "by_model_roles": [dict(r) for r in by_model_roles],

@@ -88,3 +88,15 @@ def test_store_reject_reason(tmp_path):
     row = store.find_finding("finding_abc")[0]
     assert row["status"] == "rejected"
     assert row["rejection_reason"] == "误报"
+
+
+def test_stats_exposes_sample_size_and_confidence_interval(tmp_path):
+    """A rate on n=10 verdicts must not be read as a measurement."""
+    store = ReviewStore(tmp_path / "f.db")
+    store.save_run(make_collection(), "2026-01-01T00:00:00Z")
+    store.set_status("finding_abc123", "accepted")
+
+    s = store.stats()
+    assert s["verdicts_total"] == 1
+    low, high = s["acceptance_ci95"]
+    assert 0 <= low < high <= 1.0

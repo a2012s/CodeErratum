@@ -1077,7 +1077,14 @@ def stats() -> None:
     console.print(f"发现总数：{s['findings_total']}")
     console.print(f"已采纳：{s['accepted']} | 已驳回：{s['rejected']}")
     rate = s["acceptance_rate"]
-    console.print(f"采纳率：{f'{rate:.1%}' if rate is not None else '尚无人工裁决'}")
+    n = s.get("verdicts_total", 0)
+    if rate is None:
+        console.print("采纳率：尚无人工裁决")
+    else:
+        low, high = s["acceptance_ci95"]
+        console.print(f"采纳率：{rate:.1%}（裁决样本 n={n}，95% CI {low:.1%}–{high:.1%}）")
+        if n < 30:
+            console.print("[yellow]样本少于 30 条裁决：这个比率只是占位，不能当结论。[/yellow]")
     if s["by_category"]:
         console.print("\n[bold]按分类（total / rejected）[/bold]")
         for row in s["by_category"][:10]:
