@@ -18,7 +18,7 @@ body:
       description: 从装到崩的完整命令序列，能一行行照抄最好
       render: shell
       placeholder: |
-        pip install codeerratum==0.7.9
+        pip install codeerratum==0.8.0
         cd /path/to/repo
         codeerratum review --diff HEAD~1
     validations:

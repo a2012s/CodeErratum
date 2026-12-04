@@ -35,7 +35,7 @@ inputs:
     default: ${{ github.token }}
   pip-spec:
     description: Where to install codeerratum from — pinned to a tag so a review is reproducible
-    default: "git+https://github.com/a2012s/CodeErratum@v0.7.9"
+    default: "git+https://github.com/a2012s/CodeErratum@v0.8.0"
 
 runs:
   using: composite

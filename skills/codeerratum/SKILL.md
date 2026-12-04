@@ -4,7 +4,7 @@ description: >-
   Review code changes with CodeErratum and produce an executable erratum work order. Use when the user asks for a code review, wants findings before merging, asks what is wrong with a diff, or wants to review their own generated code. Two modes: zero-config delegation (you are the reviewer, no API key needed) and native mode (CodeErratum calls its configured provider). Prefer delegation when no CodeErratum config exists or the user has no separate endpoint.
 license: MIT
 compatibility: >-
-  Preferred: the `codeerratum` MCP server registered in this client (stdio, 10 tools). Fallback: the `codeerratum` CLI on PATH (`uv tool install git+https://github.com/a2012s/CodeErratum@v0.7.9`, or the bundled desktop app). Delegation mode needs no API key; native mode needs a CodeErratum model config.
+  Preferred: the `codeerratum` MCP server registered in this client (stdio, 10 tools). Fallback: the `codeerratum` CLI on PATH (`uv tool install git+https://github.com/a2012s/CodeErratum@v0.8.0`, or the bundled desktop app). Delegation mode needs no API key; native mode needs a CodeErratum model config.
 metadata:
   author: CodeErratum
   homepage: https://github.com/a2012s/CodeErratum

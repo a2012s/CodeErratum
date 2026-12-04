@@ -47,7 +47,7 @@ Success criterion: sample 10 findings at random; at least 7 must be executed cor
 Install it as a tool — one command, no clone:
 
 ```bash
-uv tool install git+https://github.com/a2012s/CodeErratum@v0.7.9
+uv tool install git+https://github.com/a2012s/CodeErratum@v0.8.0
 codeerratum --version
 ```
 
