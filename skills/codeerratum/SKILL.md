@@ -4,11 +4,11 @@ description: >-
   Review code changes with CodeErratum and produce an executable erratum work order. Use when the user asks for a code review, wants findings before merging, asks what is wrong with a diff, or wants to review their own generated code. Two modes: zero-config delegation (you are the reviewer, no API key needed) and native mode (CodeErratum calls its configured provider). Prefer delegation when no CodeErratum config exists or the user has no separate endpoint.
 license: MIT
 compatibility: >-
-  Requires the `codeerratum` CLI on PATH (pip install codeerratum, or the bundled desktop app). Delegation mode needs no API key; native mode needs a CodeErratum model config.
+  Preferred: the `codeerratum` MCP server registered in this client (stdio, 10 tools). Fallback: the `codeerratum` CLI on PATH (`uv tool install git+https://github.com/a2012s/CodeErratum@v0.7.9`, or the bundled desktop app). Delegation mode needs no API key; native mode needs a CodeErratum model config.
 metadata:
   author: CodeErratum
   homepage: https://github.com/a2012s/CodeErratum
-  version: "0.7.9"
+  version: "0.8.0"
 ---
 
 # CodeErratum
@@ -22,20 +22,47 @@ write free-form "consider refactoring" advice.
 | Situation | Mode |
 |---|---|
 | No CodeErratum config / no separate API key | **Delegation** (you review with your own model) |
-| `.codeerratum/config.json` exists with a provider | Native (`codeerratum review`) |
+| `.codeerratum/config.json` exists with a provider | Native (CodeErratum's own models) |
 
 If the user just says "review this" and there is no config, use delegation. Do not
 ask the user to set up an endpoint — that is the wall this mode exists to remove.
+
+Use the MCP tools when the server is registered; fall back to the CLI only when
+it is not. Both paths produce the same work order and feedback ledger.
 
 ## Delegation workflow (zero config)
 
 ### Step 1 — Prepare prompts
 
+**MCP (preferred):** call tool `delegate_prepare` with:
+
+```json
+{
+  "repo": "<absolute path of the repo being reviewed>",
+  "diff": "HEAD~1",
+  "whitespace": "keep",
+  "max_units": 3
+}
+```
+
+**CLI fallback:**
+
 ```bash
 codeerratum delegate-prepare --repo <abs-path> --diff <revspec> --json
 ```
 
-It prints one JSON object with `run_id` and `units[]`. Each unit carries:
+**Always pass `repo` explicitly** with the target project's absolute path. If you
+omit it on the MCP path, the server falls back to the directory it was launched
+from, which may be a different repository — you would review the wrong code.
+
+**Keep `max_units` at 3 or lower.** Each unit carries a full prompt plus a JSON
+schema (~10K chars). A single commit can produce 74K chars uncapped, which some
+clients (notably Trae, ~45K dynamic cap) silently truncate — leaving you with a
+broken JSON and a run you cannot commit. With `max_units: 3` the response is
+~32K chars. Review in batches: narrow with `paths` (a git pathspec) or move the
+`diff` revspec forward between batches, and run Step 1 → 2 → 3 once per batch.
+
+The result carries `run_id`, `commit` and `units[]`. Each unit has:
 
 - `messages`: a ready-to-send `[system, user]` prompt (cite only lines from its excerpt)
 - `schema`: the closed JSON Schema your answer must satisfy (`LLMReview`)
@@ -83,30 +110,38 @@ Hard rules — breaking any of these drops the finding with a recorded reason:
 
 ### Step 3 — Commit
 
-Write all answers to one JSON file keyed by unit id:
+**MCP:** call tool `delegate_commit` with every answer keyed by unit id:
 
 ```json
-{ "<unit_id>": { "summary": "...", "findings": [...] }, "<unit_id2>": { ... } }
+{
+  "repo": "<same absolute path as Step 1>",
+  "run_id": "<run_id from Step 1>",
+  "reviews": {
+    "<unit_id>": { "summary": "...", "findings": [...] },
+    "<unit_id2>": { "summary": "...", "findings": [] }
+  }
+}
 ```
 
-Then:
+The MCP tool has no `out` parameter — it returns the work order as text and
+writes the run ledger under `.codeerratum/runs/<run_id>/`; save the text yourself
+if the user wants a file.
+
+**CLI fallback:** write the same map to a JSON file, then:
 
 ```bash
 codeerratum delegate-commit --repo <abs-path> --run-id <run_id> \
   --reviews /tmp/reviews.json --out erratumReview.md
 ```
 
-This validates every anchor against the diff revision, drops malformed or
+Either path validates every anchor against the diff revision, drops malformed or
 duplicate items with reasons, renders blocking vs advisory sections, and writes
 the run ledger so verdicts can feed back later. Exit code 2 with
 `--fail-on-blocking` means a blocking item exists — never "the review crashed".
 
-### MCP equivalent
-
-If CodeErratum is registered as a stdio MCP server, call `delegate_prepare` then
-`delegate_commit` with the same payloads. The schemas are exposed in `tools/list`.
-
 ## Native mode
+
+MCP: call tool `review_diff` with `repo` and `diff`. CLI fallback:
 
 ```bash
 codeerratum review --repo <abs-path> --diff HEAD~1 --out erratumReview.md
@@ -121,7 +156,7 @@ into blocking work items even when no model mentioned them.
 - **必须处理（阻断段）**: hard evidence + an acceptance command. Must be fixed.
 - **建议处理（建议段）**: judgement calls. The downstream agent may skip them.
 - Findings carry an `F-001` style id; a PR verdict like `F-001 accept` feeds the
-  model-routing feedback loop.
+  model-routing feedback loop (MCP tools `accept_finding` / `reject_finding`).
 
 Do not silently rewrite the work order. If you disagree with a finding, record a
 reject verdict with a reason — that is data, not noise.

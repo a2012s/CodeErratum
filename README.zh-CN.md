@@ -392,19 +392,18 @@ codeerratum docs --check --strict  # CI 闸门：公开签名变了就 exit 1
 
 [`skills/codeerratum/SKILL.md`](skills/codeerratum/SKILL.md) 让 coding agent 用**它自己的模型**
 做审查——不需要 CodeErratum 的 API key，也不需要配置文件。把目录拷进 agent 的 skill 目录
-（Claude Code 的 `.claude/skills/`、Codex、Cursor 等），或者直接让 agent 读这个文件。
-这个 skill 驱动两条 CLI 命令：
+（Claude Code 的 `.claude/skills/`、Codex 的 `~/.codex/skills/`、Cursor 等），或者直接让
+agent 读这个文件。Skill 优先调用 MCP 工具 `delegate_prepare` / `delegate_commit`
+（stdio 服务，10 个工具）；没有 MCP 的客户端才退回 CLI。
 
-```bash
-codeerratum delegate-prepare --repo /path/to/repo --diff HEAD~1   # 只出 prompt，不调模型
-codeerratum delegate-commit  --repo /path/to/repo --run-id <id> \
-    --reviews /tmp/reviews.json --out erratumReview.md            # 校验 + 落盘
-```
+委派工具为每个审查单元返回一段自包含 prompt 加上封闭的 `LLMReview` schema。
+宿主 agent 用自己的模型作答；commit 拿 diff 版本逐条校验锚点、把不合格的连同原因丢掉，
+然后写出与原生 run 同款的工单和反馈账本。每次调用都要显式传 `repo`——不传时 server
+会退回启动目录，可能审错项目。
 
-`delegate-prepare` 为每个审查单元返回一段自包含 prompt 加上封闭的 `LLMReview` schema。
-宿主 agent 用自己的模型作答；`delegate-commit` 拿 diff 版本逐条校验锚点、把不合格的连同
-原因丢掉，然后写出与原生 run 同款的工单和反馈账本。MCP 侧对应 `delegate_prepare` /
-`delegate_commit`。
+`max_units` 设为 3。单次 commit 不设上限可产出约 74K 字符，部分客户端（尤其 Trae，
+MCP 响应动态上限约 45K）会静默截断成坏 JSON；3 个单元约 32K 字符是安全区。更大的 diff
+请用 `paths` 或推进 `diff` 分批审。
 
 **代价说清楚**：委派模式没有证伪轮，也没有多模型交叉比较，报告里会标注，不假装与
 `dual` 等价。

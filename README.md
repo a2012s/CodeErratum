@@ -405,20 +405,22 @@ because a check that fires on every refactor is a check nobody keeps switched on
 
 [`skills/codeerratum/SKILL.md`](skills/codeerratum/SKILL.md) lets a coding agent
 review with **its own model** — no CodeErratum API key, no config file. Copy the
-folder into your agent's skill directory (Claude Code `.claude/skills/`, Codex,
-Cursor, etc.), or point the agent at the file. The skill drives two CLI commands:
+folder into your agent's skill directory (Claude Code `.claude/skills/`, Codex
+`~/.codex/skills/`, Cursor, etc.), or point the agent at the file. It prefers the
+MCP tools `delegate_prepare` / `delegate_commit` (stdio server, 10 tools); the CLI
+is a fallback for clients without MCP.
 
-```bash
-codeerratum delegate-prepare --repo /path/to/repo --diff HEAD~1   # prompts, no model call
-codeerratum delegate-commit  --repo /path/to/repo --run-id <id> \
-    --reviews /tmp/reviews.json --out erratumReview.md            # validate + write
-```
+The delegate tools return one self-contained prompt per review unit plus the
+closed `LLMReview` schema. The host agent answers with its own model; commit
+validates every anchor against the diff revision, drops bad items with reasons,
+and writes the same work order and feedback ledger as a native run. Pass `repo`
+explicitly on every call — otherwise the server falls back to its launch
+directory and may review the wrong project.
 
-`delegate-prepare` returns one self-contained prompt per review unit plus the
-closed `LLMReview` schema. The host agent answers with its own model;
-`delegate-commit` validates every anchor against the diff revision, drops bad
-items with reasons, and writes the same work order and feedback ledger as a
-native run. The MCP equivalents are `delegate_prepare` / `delegate_commit`.
+Set `max_units: 3`. One commit can produce ~74K chars uncapped; some clients
+(notably Trae, ~45K dynamic MCP response cap) silently truncate it into broken
+JSON. Three units stay near 32K. Review larger diffs in batches via `paths` or by
+advancing `diff`.
 
 ### MCP server
 

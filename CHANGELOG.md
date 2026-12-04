@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [0.8.0] — 2026-12-04
+
+- **Agent Skill 改为 MCP 优先**：`skills/codeerratum/SKILL.md` 的委派流程默认调用
+  `delegate_prepare` / `delegate_commit` 两个 MCP 工具，CLI 保留为备选。此前 Skill
+  只写 CLI 命令，而桌面应用用户和多数 IDE 接入场景里 CLI 并不在 PATH，照做会
+  command not found。MCP 路径同时不再要求写死 `--repo`：工具调用的 `repo` 参数
+  优先级高于 server 启动时的默认值，宿主 agent 每次显式传目标仓库绝对路径即可。
+- **`max_units: 3` 响应体积防护**：实测单个 commit 的 `delegate_prepare` 输出 74K
+  字符，超过 Trae 的 MCP 响应约 45K 动态裁剪阈值会被静默截断成坏 JSON（`max_units`
+  1/2/3 分别为 10K/21K/32K，5 就回到 61K）。Skill 现在写死 `max_units: 3`，
+  并说明用 `paths` 或推进 `diff` revspec 分批完成整轮审查。
 - `stats` 现在同时输出人工裁决样本数、采纳率的 Wilson 95% 置信区间；少于 30 条裁决时
   明确提示该比率只是占位，不能被当成结论。此前 `90%` 建立在 n=10 上，容易被误读。
 - README 记录首次 AACR-Bench 外部试点读数：7 PR / 25 锚定标注、委派模式，
