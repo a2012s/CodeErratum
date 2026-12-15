@@ -1,8 +1,8 @@
 # 字幕工坊 Subtitle Studio
 
-一个 macOS 原生 GUI 工具：把**没有中文字幕的日语/韩语影视**自动转成中文字幕。识别与翻译都在本机完成，视频不会上传到任何服务。
+一个 macOS 原生 GUI 工具：把**没有中文字幕的日语/韩语影视**自动转成中文字幕。语音识别在本机完成；翻译可选本地 Ollama 或在线大模型 API。选择本地后端时视频与字幕不会离开本机；选择在线后端时字幕文本会发送给对应服务商。
 
-核心链路：`ffmpeg` 抽音频 → `whisper.cpp` 语音识别 → `Ollama` 本地大模型翻译 → 输出与视频同名的 `.zh.srt`。
+核心链路：`ffmpeg` 抽音频 → `whisper.cpp` 语音识别 → 翻译（本地 Ollama / 在线 OpenAI 兼容 API）→ 输出与视频同名的 `.zh.srt`。
 
 仓库镜像：[Gitee](https://gitee.com/a2012swjj/subtitle-studio) · [GitHub](https://github.com/a2012s/subtitle-studio)（两边同步，内容一致）
 
@@ -11,8 +11,11 @@
 - 拖入视频或已有 `.srt`，支持一次拖多个文件
 - 自动生成中文字幕，保留字幕编号与时间轴
 - 语言可选：自动识别 / 日语 / 韩语
-- 翻译模型可选：`qwen3:14b`（质量优先）、`qwen3.5:9b`（速度优先）
-- 启动时环境自检：ffmpeg、whisper-cli、Ollama、模型、播放器
+- **翻译后端可选**：本地 Ollama（`qwen3:14b` / `qwen3.5:9b`）或在线 OpenAI 兼容 API
+- 在线 API 内置服务商预设（DeepSeek / OpenAI / 通义千问 / 智谱 / Moonshot / 硅基流动），也可自定义任意兼容接口
+- **GUI 内「测试连接」按钮**：发一个极小请求验证 API 是否接通，显示服务商返回的原文与错误码
+- 密钥只写入本机 `UserDefaults`，不上传
+- 启动时环境自检随翻译后端切换：在线模式不再要求 Ollama
 - 环境缺失时，一键复制诊断信息给 WorkBuddy 自动配置
 - 完成后可在 Finder 中直接定位字幕文件
 
@@ -29,7 +32,9 @@ macOS 系统自带字幕只支持英语语音生成英文字幕，也不支持�
 - Homebrew
 - ffmpeg
 - whisper.cpp（提供 `whisper-cli`）
-- Ollama，并拉取翻译模型
+- 翻译后端二选一：
+  - **本地**：Ollama + 翻译模型
+  - **在线**：任意 OpenAI 兼容 `/chat/completions` 接口 + API Key（无需 Ollama）
 - 可选播放器：IINA / VLC / mpv / Infuse
 
 Intel Mac 可直接用命令行脚本 `auto_subtitle.command`，GUI App 当前仅编译 arm64。
@@ -44,7 +49,7 @@ xcode-select --install
 brew install ffmpeg whisper-cpp
 brew install --cask ollama
 
-# 启动 Ollama 并拉取翻译模型
+# 本地翻译后端：启动 Ollama 并拉取翻译模型（选在线 API 可跳过这几行）
 open -a Ollama
 ollama pull qwen3:14b
 
@@ -54,7 +59,31 @@ curl -L -o ~/.cache/whisper/ggml-large-v3-turbo.bin \
   https://hf-mirror.com/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo.bin
 ```
 
-模型体积：`ggml-large-v3-turbo` 约 1.6GB，`qwen3:14b` 约 9GB。请预留足够磁盘空间。
+模型体积：`ggml-large-v3-turbo` 约 1.6GB，`qwen3:14b` 约 9GB。选在线 API 时不需要本地大模型，只需 1.6GB 语音模型。
+
+## 配置在线大模型 API
+
+在 App 顶部点「API 设置」：
+
+1. 「翻译后端」选 **在线 API**
+2. 从「服务商预设」选一家（或选「自定义」），会自动填好 Base URL 和推荐模型名
+3. 填入该服务商的 API Key
+4. 点 **测试连接**：成功会显示服务商返回的模型名和回复；失败会显示 HTTP 状态码与错误内容
+5. 点「完成」保存，回到主界面即可看到策略已切换
+
+任何兼容 OpenAI `/chat/completions` 的服务都能用，包括自建网关。连接测试用的是一次约 16 token 的最小请求，测试本身基本不产生费用。
+
+命令行方式等价配置：
+
+```bash
+TRANSLATE_BACKEND=openai \
+LLM_BASE_URL=https://api.deepseek.com/v1 \
+LLM_API_KEY=你的密钥 \
+LLM_MODEL=deepseek-chat \
+./auto_subtitle.command 电影.mkv
+```
+
+可选项：`LLM_TIMEOUT`（秒，默认 120）。预设只用于填写方便，可随时手动改成任意兼容地址。
 
 ## 下载发行版（无需编译）
 
@@ -78,7 +107,7 @@ curl -L -o ~/.cache/whisper/ggml-large-v3-turbo.bin \
 >
 > 想彻底去掉这个提示，需要加入 Apple Developer Program（年费）并用 Developer ID 签名 + 公证。
 
-下载后仍需按上面的「安装依赖」准备好 ffmpeg、whisper-cli 和 Ollama；App 启动时会自检并提示缺什么。
+下载后仍需按上面的「安装依赖」准备好 ffmpeg、whisper-cli；翻译后端可选本地 Ollama 或在线 API。App 启动时会自检并提示缺什么。
 
 ## 从源码构建 App
 
@@ -113,14 +142,27 @@ open "字幕工坊.app"
 
 ```bash
 SUB_LANG=ja              # ja / ko / auto
-OLLAMA_MODEL=qwen3:14b   # 翻译模型
 SUB_BATCH=30             # 每批翻译的字幕条数
+
+# 本地 Ollama 后端
+TRANSLATE_BACKEND=ollama
+OLLAMA_HOST=http://127.0.0.1:11434
+OLLAMA_MODEL=qwen3:14b
+
+# 在线 API 后端
+TRANSLATE_BACKEND=openai
+LLM_BASE_URL=https://api.deepseek.com/v1
+LLM_API_KEY=你的密钥
+LLM_MODEL=deepseek-chat
+LLM_TIMEOUT=120          # 秒
 ```
 
 示例：
 
 ```bash
 SUB_LANG=ja ./auto_subtitle.command 电影.mkv
+TRANSLATE_BACKEND=openai LLM_BASE_URL=https://api.openai.com/v1 \
+  LLM_API_KEY=sk-xxx LLM_MODEL=gpt-4o-mini ./auto_subtitle.command 电影.mkv
 ```
 
 ## 目录结构
@@ -131,7 +173,7 @@ SUB_LANG=ja ./auto_subtitle.command 电影.mkv
 ├── Info.plist               # App 配置
 ├── AppIcon.icns             # 应用图标
 ├── auto_subtitle.command    # 一键流水线：抽音频 → 识别 → 翻译
-├── translate_srt.py         # SRT 翻译模块，调用本机 Ollama
+├── translate_srt.py         # SRT 翻译模块，支持 Ollama 与 OpenAI 兼容 API，含 --test 连接测试
 ├── build_app.sh             # 构建 .app
 ├── LICENSE                  # MIT
 └── README.md

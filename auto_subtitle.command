@@ -1,6 +1,9 @@
 #!/bin/bash
 # 拖入视频（mp4/mkv/mov...）或已有 .srt → 输出同名 .zh.srt
-# 可调环境变量：SUB_LANG=ja|ko|auto（默认 auto），OLLAMA_MODEL=qwen3:14b，SUB_BATCH=30
+# 翻译后端：TRANSLATE_BACKEND=ollama（默认）|openai
+#   ollama: OLLAMA_HOST、OLLAMA_MODEL
+#   openai: LLM_BASE_URL、LLM_API_KEY、LLM_MODEL（OpenAI 兼容 /chat/completions）
+# 其他：SUB_LANG=ja|ko|auto（默认 auto），SUB_BATCH=30
 set -euo pipefail
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 
@@ -10,9 +13,11 @@ MODEL_URL="${SUB_MODEL_URL:-https://hf-mirror.com/ggerganov/whisper.cpp/resolve/
 MODEL_URL_FALLBACK="https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo.bin"
 LANG_MODE="${SUB_LANG:-auto}"
 MIN_MODEL_SIZE="${SUB_MIN_MODEL_SIZE:-100000000}"
+TRANSLATE_BACKEND="${TRANSLATE_BACKEND:-ollama}"
 OLLAMA_HOST="${OLLAMA_HOST:-http://127.0.0.1:11434}"
 OLLAMA_MODEL="${OLLAMA_MODEL:-qwen3:14b}"
-export OLLAMA_HOST OLLAMA_MODEL
+export TRANSLATE_BACKEND OLLAMA_HOST OLLAMA_MODEL
+export LLM_BASE_URL LLM_API_KEY LLM_MODEL LLM_TIMEOUT
 
 if [ "$#" -eq 0 ]; then
   echo "把视频文件或 .srt 字幕文件拖到本图标上即可。"
@@ -49,18 +54,23 @@ if [ "$needs_asr" -eq 1 ]; then
   fi
 fi
 
-# Ollama 服务与模型
-if ! curl -sf -m 2 "$OLLAMA_HOST/api/tags" >/dev/null 2>&1; then
-  echo "启动 Ollama..."
-  open -a Ollama >/dev/null 2>&1 || true
-  for _ in {1..30}; do
-    curl -sf -m 1 "$OLLAMA_HOST/api/tags" >/dev/null 2>&1 && break
-    sleep 1
-  done
-fi
-if ! curl -sf -m 3 "$OLLAMA_HOST/api/tags" | grep -q "\"name\":\"$OLLAMA_MODEL\""; then
-  echo "拉取 Ollama 模型: $OLLAMA_MODEL"
-  ollama pull "$OLLAMA_MODEL"
+# 翻译后端检查：在线模式不需要 Ollama
+if [ "$TRANSLATE_BACKEND" = "ollama" ]; then
+  if ! curl -sf -m 2 "$OLLAMA_HOST/api/tags" >/dev/null 2>&1; then
+    echo "启动 Ollama..."
+    open -a Ollama >/dev/null 2>&1 || true
+    for _ in {1..30}; do
+      curl -sf -m 1 "$OLLAMA_HOST/api/tags" >/dev/null 2>&1 && break
+      sleep 1
+    done
+  fi
+  if ! curl -sf -m 3 "$OLLAMA_HOST/api/tags" | grep -q "\"name\":\"$OLLAMA_MODEL\""; then
+    echo "拉取 Ollama 模型: $OLLAMA_MODEL"
+    ollama pull "$OLLAMA_MODEL"
+  fi
+else
+  [ -n "${LLM_BASE_URL:-}" ] || { echo "在线模式缺少 LLM_BASE_URL"; exit 1; }
+  [ -n "${LLM_MODEL:-}" ] || { echo "在线模式缺少 LLM_MODEL"; exit 1; }
 fi
 
 for input in "$@"; do
@@ -92,7 +102,11 @@ for input in "$@"; do
     KEEP_TMP="$tmp"
   fi
 
-  echo "翻译成中文（模型: ${OLLAMA_MODEL}）..."
+  if [ "$TRANSLATE_BACKEND" = "openai" ]; then
+    echo "翻译成中文（在线 API: ${LLM_MODEL}）..."
+  else
+    echo "翻译成中文（本地 Ollama: ${OLLAMA_MODEL}）..."
+  fi
   python3 "$SCRIPT_DIR/translate_srt.py" "$src_srt" "$dst"
 
   if [ -n "${KEEP_TMP:-}" ]; then

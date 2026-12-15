@@ -19,6 +19,48 @@ enum LanguageMode: String, CaseIterable, Identifiable {
     }
 }
 
+enum TranslateBackend: String, CaseIterable, Identifiable {
+    case ollama = "ollama"
+    case online = "openai"
+
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .ollama: return "本地 Ollama"
+        case .online: return "在线 API"
+        }
+    }
+}
+
+struct TranslationConfig {
+    var backend: TranslateBackend
+    var ollamaModel: String
+    var baseURL: String
+    var apiKey: String
+    var apiModel: String
+
+    var modelLabel: String {
+        backend == .online ? apiModel : ollamaModel
+    }
+}
+
+struct LLMProviderPreset: Identifiable {
+    let id = UUID()
+    let name: String
+    let baseURL: String
+    let model: String
+}
+
+let llmPresets: [LLMProviderPreset] = [
+    LLMProviderPreset(name: "自定义", baseURL: "", model: ""),
+    LLMProviderPreset(name: "DeepSeek", baseURL: "https://api.deepseek.com/v1", model: "deepseek-chat"),
+    LLMProviderPreset(name: "OpenAI", baseURL: "https://api.openai.com/v1", model: "gpt-4o-mini"),
+    LLMProviderPreset(name: "通义千问（兼容模式）", baseURL: "https://dashscope.aliyuncs.com/compatible-mode/v1", model: "qwen-plus"),
+    LLMProviderPreset(name: "智谱 GLM", baseURL: "https://open.bigmodel.cn/api/paas/v4", model: "glm-4-flash"),
+    LLMProviderPreset(name: "Moonshot", baseURL: "https://api.moonshot.cn/v1", model: "moonshot-v1-8k"),
+    LLMProviderPreset(name: "硅基流动", baseURL: "https://api.siliconflow.cn/v1", model: "Qwen/Qwen2.5-7B-Instruct"),
+]
+
 enum JobStatus: String {
     case waiting = "等待"
     case extracting = "抽取音频"
@@ -68,7 +110,7 @@ final class EnvironmentChecker: ObservableObject {
 
     private let whisperModelName = "ggml-large-v3-turbo.bin"
 
-    func check(selectedModel: String) async {
+    func check(config: TranslationConfig) async {
         isChecking = true
         var result: [EnvItem] = []
 
@@ -82,21 +124,41 @@ final class EnvironmentChecker: ObservableObject {
             id: "whisper", title: "whisper-cli（语音识别）", ok: whisper != nil,
             detail: whisper ?? "未找到", fix: "brew install whisper-cpp", required: true))
 
-        let ollamaCLI = findBinary(["ollama"])
-        result.append(EnvItem(
-            id: "ollama-cli", title: "Ollama 命令行", ok: ollamaCLI != nil,
-            detail: ollamaCLI ?? "未找到", fix: "brew install --cask ollama（或到 ollama.com/download 安装）", required: true))
+        if config.backend == .ollama {
+            let ollamaCLI = findBinary(["ollama"])
+            result.append(EnvItem(
+                id: "ollama-cli", title: "Ollama 命令行", ok: ollamaCLI != nil,
+                detail: ollamaCLI ?? "未找到", fix: "brew install --cask ollama（或到 ollama.com/download 安装）", required: true))
 
-        let service = await fetchOllamaModels()
-        result.append(EnvItem(
-            id: "ollama-service", title: "Ollama 服务", ok: service.ok,
-            detail: service.detail, fix: "打开 Ollama App，或执行 ollama serve", required: true))
+            let service = await fetchOllamaModels()
+            result.append(EnvItem(
+                id: "ollama-service", title: "Ollama 服务", ok: service.ok,
+                detail: service.detail, fix: "打开 Ollama App，或执行 ollama serve", required: true))
 
-        let hasModel = service.models.contains(selectedModel)
-        result.append(EnvItem(
-            id: "ollama-model", title: "翻译模型 \(selectedModel)", ok: hasModel,
-            detail: hasModel ? "已安装" : "未安装，当前模型：\(service.models.isEmpty ? "无" : service.models.joined(separator: ", "))",
-            fix: "ollama pull \(selectedModel)", required: true))
+            let hasModel = service.models.contains(config.ollamaModel)
+            result.append(EnvItem(
+                id: "ollama-model", title: "翻译模型 \(config.ollamaModel)", ok: hasModel,
+                detail: hasModel ? "已安装" : "未安装，当前模型：\(service.models.isEmpty ? "无" : service.models.joined(separator: ", "))",
+                fix: "ollama pull \(config.ollamaModel)", required: true))
+        } else {
+            let urlOK = !config.baseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            result.append(EnvItem(
+                id: "api-url", title: "在线 API 地址", ok: urlOK,
+                detail: urlOK ? config.baseURL : "未填写 Base URL",
+                fix: "在「API 设置」中填写服务商的 Base URL，例如 https://api.deepseek.com/v1", required: true))
+
+            let keyOK = !config.apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            result.append(EnvItem(
+                id: "api-key", title: "在线 API Key", ok: keyOK,
+                detail: keyOK ? "已填写（\(config.apiKey.count) 字符）" : "未填写 API Key",
+                fix: "在「API 设置」中填写 API Key，可用「测试连接」验证", required: true))
+
+            let modelOK = !config.apiModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            result.append(EnvItem(
+                id: "api-model", title: "在线模型名称", ok: modelOK,
+                detail: modelOK ? config.apiModel : "未填写模型名称",
+                fix: "在「API 设置」中填写模型名，例如 deepseek-chat", required: true))
+        }
 
         let modelURL = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent(".cache/whisper/\(whisperModelName)")
@@ -133,7 +195,7 @@ final class EnvironmentChecker: ObservableObject {
         isChecking = false
     }
 
-    func workbuddyPrompt(selectedModel: String) -> String {
+    func workbuddyPrompt(config: TranslationConfig) -> String {
         let osVersion = shell("sw_vers -productVersion")
         let build = shell("sw_vers -buildVersion")
         let chip = shell("sysctl -n machdep.cpu.brand_string")
@@ -144,6 +206,10 @@ final class EnvironmentChecker: ObservableObject {
             "- [\(item.ok ? "OK" : "缺失")] \(item.title)：\(item.detail)\n  建议：\(item.fix)"
         }.joined(separator: "\n")
 
+        let backendLine = config.backend == .online
+            ? "- 翻译后端：在线 API（Base URL：\(config.baseURL)，模型：\(config.apiModel)，密钥请用户在 GUI 内填写）"
+            : "- 翻译后端：本地 Ollama，模型：\(config.ollamaModel)"
+
         return """
         我在 macOS 上使用「字幕工坊」App 生成日/韩影视的中文字幕。当前环境检查如下，请帮我补齐缺失项并实际验证可用。
 
@@ -151,14 +217,14 @@ final class EnvironmentChecker: ObservableObject {
         - macOS：\(osVersion)（\(build)）
         - 芯片：\(chip) / \(arch)
         - App 路径：\(appPath)
-        - 目标翻译模型：\(selectedModel)
+        \(backendLine)
 
         【环境检查结果】
         \(lines)
 
         【请执行】
-        1. 安装缺失的命令行工具和 Ollama（可用 Homebrew）。
-        2. 启动 Ollama 服务并拉取模型 \(selectedModel)。
+        1. 安装缺失的命令行工具（ffmpeg、whisper.cpp）。
+        \(config.backend == .ollama ? "2. 启动 Ollama 服务并拉取模型 \(config.ollamaModel)。" : "2. 在线 API 模式无需安装 Ollama；请在 App「API 设置」中填写 Base URL、API Key 与模型名，并点「测试连接」验证。")
         3. 下载 whisper large-v3-turbo 到 ~/.cache/whisper/，优先使用 hf-mirror 源。
         4. 重新打开「字幕工坊」，确认环境检查面板全部为“就绪”。
         5. 如果发现 App 源码或内置脚本有兼容问题，直接修复并重新编译。
@@ -167,7 +233,7 @@ final class EnvironmentChecker: ObservableObject {
         """
     }
 
-    func installCommands(selectedModel: String) -> String {
+    func installCommands(config: TranslationConfig) -> String {
         var commands: [String] = []
         let brewMissing = items.first(where: { $0.id == "brew" })?.ok == false
         if brewMissing {
@@ -179,14 +245,16 @@ final class EnvironmentChecker: ObservableObject {
         if items.first(where: { $0.id == "whisper" })?.ok == false {
             commands.append("brew install whisper-cpp")
         }
-        if items.first(where: { $0.id == "ollama-cli" })?.ok == false {
-            commands.append("brew install --cask ollama")
-        }
-        if items.first(where: { $0.id == "ollama-service" })?.ok == false {
-            commands.append("open -a Ollama")
-        }
-        if items.first(where: { $0.id == "ollama-model" })?.ok == false {
-            commands.append("ollama pull \(selectedModel)")
+        if config.backend == .ollama {
+            if items.first(where: { $0.id == "ollama-cli" })?.ok == false {
+                commands.append("brew install --cask ollama")
+            }
+            if items.first(where: { $0.id == "ollama-service" })?.ok == false {
+                commands.append("open -a Ollama")
+            }
+            if items.first(where: { $0.id == "ollama-model" })?.ok == false {
+                commands.append("ollama pull \(config.ollamaModel)")
+            }
         }
         if items.first(where: { $0.id == "whisper-model" })?.ok == false {
             commands.append("mkdir -p ~/.cache/whisper")
@@ -251,6 +319,66 @@ final class EnvironmentChecker: ObservableObject {
     }
 }
 
+// MARK: - API connection tester
+
+@MainActor
+final class ConnectionTester: ObservableObject {
+    @Published var isTesting = false
+    @Published var result = ""
+    @Published var succeeded: Bool?
+
+    func test(config: TranslationConfig) async {
+        guard let script = Bundle.main.url(forResource: "translate_srt", withExtension: "py") else {
+            result = "找不到内置脚本 translate_srt.py"
+            succeeded = false
+            return
+        }
+        isTesting = true
+        succeeded = nil
+        result = "正在连接…"
+
+        let outcome: (Bool, String) = await Task.detached(priority: .userInitiated) {
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: "/bin/bash")
+            proc.arguments = ["-c", "python3 \"$SUB_SCRIPT\" --test"]
+            var env = ProcessInfo.processInfo.environment
+            env["SUB_SCRIPT"] = script.path
+            env["TRANSLATE_BACKEND"] = config.backend.rawValue
+            env["OLLAMA_HOST"] = "http://127.0.0.1:11434"
+            env["OLLAMA_MODEL"] = config.ollamaModel
+            env["LLM_BASE_URL"] = config.baseURL
+            env["LLM_API_KEY"] = config.apiKey
+            env["LLM_MODEL"] = config.apiModel
+            proc.environment = env
+            let out = Pipe()
+            let err = Pipe()
+            proc.standardOutput = out
+            proc.standardError = err
+            do {
+                try proc.run()
+                let data = out.fileHandleForReading.readDataToEndOfFile()
+                let errData = err.fileHandleForReading.readDataToEndOfFile()
+                proc.waitUntilExit()
+                if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                   let ok = json["ok"] as? Bool, let detail = json["detail"] as? String {
+                    return (ok, detail)
+                }
+                let stdout = String(data: data, encoding: .utf8)?
+                    .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                let stderr = String(data: errData, encoding: .utf8)?
+                    .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                return (false, "无法解析测试输出：\(stdout.isEmpty ? stderr : stdout)")
+            } catch {
+                return (false, "启动测试失败：\(error.localizedDescription)")
+            }
+        }.value
+
+        isTesting = false
+        succeeded = outcome.0
+        result = outcome.1
+    }
+}
+
 // MARK: - Runner
 
 @MainActor
@@ -259,13 +387,42 @@ final class SubtitleRunner: ObservableObject {
     @Published var logs: [String] = []
     @Published var isRunning = false
     @Published var language: LanguageMode = .auto
-    @Published var model: String = "qwen3:14b"
+    @Published var model: String = "qwen3:14b" {
+        didSet { UserDefaults.standard.set(model, forKey: "ollamaModel") }
+    }
+    @Published var backend: TranslateBackend = .ollama {
+        didSet { UserDefaults.standard.set(backend.rawValue, forKey: "translateBackend") }
+    }
+    @Published var apiBaseURL: String = "" {
+        didSet { UserDefaults.standard.set(apiBaseURL, forKey: "llmBaseURL") }
+    }
+    @Published var apiKey: String = "" {
+        didSet { UserDefaults.standard.set(apiKey, forKey: "llmAPIKey") }
+    }
+    @Published var apiModel: String = "" {
+        didSet { UserDefaults.standard.set(apiModel, forKey: "llmModel") }
+    }
     @Published var autoStart = true
+
+    var config: TranslationConfig {
+        TranslationConfig(backend: backend, ollamaModel: model,
+                          baseURL: apiBaseURL, apiKey: apiKey, apiModel: apiModel)
+    }
 
     private var process: Process?
     private var currentPath: String?
     private var logBuffer = ""
     private let maxLogLines = 400
+
+    init() {
+        let d = UserDefaults.standard
+        if let raw = d.string(forKey: "translateBackend"),
+           let saved = TranslateBackend(rawValue: raw) { backend = saved }
+        if let saved = d.string(forKey: "ollamaModel"), !saved.isEmpty { model = saved }
+        apiBaseURL = d.string(forKey: "llmBaseURL") ?? ""
+        apiKey = d.string(forKey: "llmAPIKey") ?? ""
+        apiModel = d.string(forKey: "llmModel") ?? ""
+    }
 
     var pendingCount: Int {
         jobs.filter { $0.status == .waiting || $0.status == .failed }.count
@@ -298,14 +455,18 @@ final class SubtitleRunner: ObservableObject {
 
         let pending = jobs.filter { $0.status == .waiting || $0.status == .failed }
         isRunning = true
-        appendLog("启动：\(pending.count) 个待处理文件")
+        appendLog("启动：\(pending.count) 个待处理文件，翻译后端 \(backend.label)")
 
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: "/bin/bash")
         proc.arguments = [script.path] + pending.map { $0.url.path }
         var env = ProcessInfo.processInfo.environment
         env["SUB_LANG"] = language.rawValue
+        env["TRANSLATE_BACKEND"] = backend.rawValue
         env["OLLAMA_MODEL"] = model
+        env["LLM_BASE_URL"] = apiBaseURL
+        env["LLM_API_KEY"] = apiKey
+        env["LLM_MODEL"] = apiModel
         proc.environment = env
 
         let pipe = Pipe()
@@ -410,6 +571,7 @@ struct ContentView: View {
     @State private var isTargeted = false
     @State private var showImporter = false
     @State private var showEnvDetail = false
+    @State private var showAPISettings = false
 
     private var importerTypes: [UTType] {
         var types: [UTType] = [.movie, .audiovisualContent, .text, .data]
@@ -431,10 +593,12 @@ struct ContentView: View {
         .padding(18)
         .frame(minWidth: 780, minHeight: 720)
         .navigationTitle("字幕工坊")
-        .onAppear { Task { await checker.check(selectedModel: runner.model) } }
-        .onChange(of: runner.model) { _, _ in
-            Task { await checker.check(selectedModel: runner.model) }
-        }
+        .onAppear { recheck() }
+        .onChange(of: runner.backend) { _, _ in recheck() }
+        .onChange(of: runner.model) { _, _ in recheck() }
+        .onChange(of: runner.apiBaseURL) { _, _ in recheck() }
+        .onChange(of: runner.apiKey) { _, _ in recheck() }
+        .onChange(of: runner.apiModel) { _, _ in recheck() }
         .fileImporter(
             isPresented: $showImporter,
             allowedContentTypes: importerTypes,
@@ -446,6 +610,11 @@ struct ContentView: View {
             }
         }
         .sheet(isPresented: $showEnvDetail) { environmentSheet }
+        .sheet(isPresented: $showAPISettings) { apiSettingsSheet }
+    }
+
+    private func recheck() {
+        Task { await checker.check(config: runner.config) }
     }
 
     private var header: some View {
@@ -455,11 +624,13 @@ struct ContentView: View {
                 .foregroundStyle(Color.accentColor)
             VStack(alignment: .leading, spacing: 2) {
                 Text("字幕工坊").font(.title2.bold())
-                Text("日/韩影视 → 中文字幕（本地识别 + 本地翻译）")
+                Text("日/韩影视 → 中文字幕（本地识别 + 本地/在线翻译）")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
             Spacer()
+            Button("API 设置") { showAPISettings = true }
+                .buttonStyle(.bordered)
             Button("环境检查") { showEnvDetail = true }
                 .buttonStyle(.bordered)
         }
@@ -474,7 +645,9 @@ struct ContentView: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(checker.isChecking ? "正在检查运行环境…" : (missing.isEmpty ? "环境就绪" : "缺少 \(missing.count) 项必需环境"))
                     .font(.subheadline.bold())
-                Text(missing.isEmpty ? "ffmpeg / whisper / Ollama / 模型均可用" : missing.map { $0.title }.joined(separator: "、"))
+                Text(missing.isEmpty
+                     ? (runner.backend == .online ? "ffmpeg / whisper / API 配置均可用" : "ffmpeg / whisper / Ollama / 模型均可用")
+                     : missing.map { $0.title }.joined(separator: "、"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
@@ -482,7 +655,7 @@ struct ContentView: View {
             Spacer()
             if !missing.isEmpty {
                 Button("复制给 WorkBuddy") {
-                    checker.copyToPasteboard(checker.workbuddyPrompt(selectedModel: runner.model))
+                    checker.copyToPasteboard(checker.workbuddyPrompt(config: runner.config))
                     runner.log("已复制环境诊断信息，可粘贴给 WorkBuddy 自动配置")
                 }
                 .buttonStyle(.borderedProminent)
@@ -491,11 +664,9 @@ struct ContentView: View {
             Button("详情") { showEnvDetail = true }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
-            Button("重新检查") {
-                Task { await checker.check(selectedModel: runner.model) }
-            }
-            .buttonStyle(.borderless)
-            .controlSize(.small)
+            Button("重新检查") { recheck() }
+                .buttonStyle(.borderless)
+                .controlSize(.small)
         }
         .padding(10)
         .background(missing.isEmpty ? Color.green.opacity(0.08) : Color.orange.opacity(0.10))
@@ -538,43 +709,64 @@ struct ContentView: View {
     }
 
     private var controls: some View {
-        HStack(spacing: 14) {
-            Picker("语言", selection: $runner.language) {
-                ForEach(LanguageMode.allCases) { Text($0.label).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            .frame(width: 230)
-
-            Picker("翻译模型", selection: $runner.model) {
-                Text("qwen3:14b（质量优先）").tag("qwen3:14b")
-                Text("qwen3.5:9b（速度优先）").tag("qwen3.5:9b")
-            }
-            .pickerStyle(.menu)
-            .frame(width: 210)
-
-            Toggle("拖入后自动开始", isOn: $runner.autoStart)
-                .toggleStyle(.switch)
-
-            Spacer()
-
-            if runner.isRunning {
-                Button("停止") { runner.stop() }
-                    .buttonStyle(.bordered)
-            } else {
-                Button("开始生成") {
-                    if checker.hasMissingRequired {
-                        showEnvDetail = true
-                        runner.log("环境未就绪，已打开环境检查面板")
-                    } else {
-                        runner.start()
-                    }
+        VStack(spacing: 10) {
+            HStack(spacing: 14) {
+                Picker("语言", selection: $runner.language) {
+                    ForEach(LanguageMode.allCases) { Text($0.label).tag($0) }
                 }
-                .buttonStyle(.borderedProminent)
-                .disabled(runner.pendingCount == 0)
+                .pickerStyle(.segmented)
+                .frame(width: 230)
+
+                Picker("翻译后端", selection: $runner.backend) {
+                    ForEach(TranslateBackend.allCases) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .frame(width: 230)
+
+                if runner.backend == .ollama {
+                    Picker("本地模型", selection: $runner.model) {
+                        Text("qwen3:14b（质量优先）").tag("qwen3:14b")
+                        Text("qwen3.5:9b（速度优先）").tag("qwen3.5:9b")
+                    }
+                    .pickerStyle(.menu)
+                    .frame(width: 200)
+                } else {
+                    HStack(spacing: 4) {
+                        Text(runner.apiModel.isEmpty ? "未配置在线模型" : runner.apiModel)
+                            .font(.caption)
+                            .foregroundStyle(runner.apiModel.isEmpty ? Color.orange : Color.primary)
+                            .lineLimit(1)
+                        Button("设置") { showAPISettings = true }
+                            .buttonStyle(.borderless)
+                            .font(.caption)
+                    }
+                    .frame(width: 200)
+                }
+
+                Toggle("拖入后自动开始", isOn: $runner.autoStart)
+                    .toggleStyle(.switch)
+
+                Spacer()
+
+                if runner.isRunning {
+                    Button("停止") { runner.stop() }
+                        .buttonStyle(.bordered)
+                } else {
+                    Button("开始生成") {
+                        if checker.hasMissingRequired {
+                            showEnvDetail = true
+                            runner.log("环境未就绪，已打开环境检查面板")
+                        } else {
+                            runner.start()
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(runner.pendingCount == 0)
+                }
+                Button("清空") { runner.clear() }
+                    .buttonStyle(.bordered)
+                    .disabled(runner.isRunning)
             }
-            Button("清空") { runner.clear() }
-                .buttonStyle(.bordered)
-                .disabled(runner.isRunning)
         }
     }
 
@@ -668,7 +860,7 @@ struct ContentView: View {
                 .font(.caption2)
                 .foregroundStyle(.secondary)
             Spacer()
-            Text("开源版 · 本地识别 + 本地翻译")
+            Text("开源版 · 本地识别 + 本地/在线翻译")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
         }
@@ -716,24 +908,26 @@ struct ContentView: View {
 
             HStack {
                 Button("复制给 WorkBuddy") {
-                    checker.copyToPasteboard(checker.workbuddyPrompt(selectedModel: runner.model))
+                    checker.copyToPasteboard(checker.workbuddyPrompt(config: runner.config))
                     runner.log("已复制环境诊断信息")
                 }
                 .buttonStyle(.borderedProminent)
                 Button("复制安装命令") {
-                    checker.copyToPasteboard(checker.installCommands(selectedModel: runner.model))
+                    checker.copyToPasteboard(checker.installCommands(config: runner.config))
                     runner.log("已复制安装命令")
                 }
                 .buttonStyle(.bordered)
                 Spacer()
-                Button("重新检查") {
-                    Task { await checker.check(selectedModel: runner.model) }
-                }
-                .buttonStyle(.bordered)
+                Button("重新检查") { recheck() }
+                    .buttonStyle(.bordered)
             }
         }
         .padding(18)
         .frame(minWidth: 680, minHeight: 520)
+    }
+
+    private var apiSettingsSheet: some View {
+        APISettingsView(runner: runner)
     }
 
     private func addFiles(_ urls: [URL]) {
@@ -744,6 +938,132 @@ struct ContentView: View {
             runner.log("环境未就绪，已打开环境检查面板")
         } else {
             runner.start()
+        }
+    }
+}
+
+struct APISettingsView: View {
+    @ObservedObject var runner: SubtitleRunner
+    @Environment(\.dismiss) private var dismiss
+    @StateObject private var tester = ConnectionTester()
+    @State private var selectedPreset = 0
+
+    var body: some View {
+        VStack(spacing: 14) {
+            HStack {
+                Image(systemName: "network")
+                    .font(.title2)
+                    .foregroundStyle(Color.accentColor)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("翻译 API 设置").font(.title3.bold())
+                    Text("支持任何 OpenAI 兼容的 /chat/completions 接口")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button("完成") { dismiss() }
+                    .buttonStyle(.borderedProminent)
+            }
+
+            Form {
+                Picker("翻译后端", selection: $runner.backend) {
+                    ForEach(TranslateBackend.allCases) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.segmented)
+
+                if runner.backend == .online {
+                    Picker("服务商预设", selection: $selectedPreset) {
+                        ForEach(Array(llmPresets.indices), id: \.self) { i in
+                            Text(llmPresets[i].name).tag(i)
+                        }
+                    }
+                    .onChange(of: selectedPreset) { _, new in
+                        let p = llmPresets[new]
+                        if !p.baseURL.isEmpty {
+                            runner.apiBaseURL = p.baseURL
+                            runner.apiModel = p.model
+                        }
+                    }
+
+                    TextField("Base URL，例如 https://api.deepseek.com/v1", text: $runner.apiBaseURL)
+                        .textFieldStyle(.roundedBorder)
+                    SecureField("API Key", text: $runner.apiKey)
+                        .textFieldStyle(.roundedBorder)
+                    TextField("模型名，例如 deepseek-chat", text: $runner.apiModel)
+                        .textFieldStyle(.roundedBorder)
+
+                    HStack {
+                        Button {
+                            Task { await tester.test(config: runner.config) }
+                        } label: {
+                            if tester.isTesting {
+                                ProgressView().controlSize(.small)
+                                Text("测试中…")
+                            } else {
+                                Text("测试连接")
+                            }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(tester.isTesting)
+
+                        if let ok = tester.succeeded {
+                            Image(systemName: ok ? "checkmark.circle.fill" : "xmark.circle.fill")
+                                .foregroundStyle(ok ? Color.green : Color.red)
+                            Text(ok ? "连接成功" : "连接失败")
+                                .foregroundStyle(ok ? Color.green : Color.red)
+                                .font(.caption)
+                        }
+                        Spacer()
+                    }
+
+                    if !tester.result.isEmpty {
+                        Text(tester.result)
+                            .font(.caption)
+                            .foregroundStyle(tester.succeeded == true ? Color.green : Color.orange)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+
+                    Text("密钥只保存在本机 UserDefaults，不会上传到本项目服务器。字幕文本会发送给所选 API 服务商处理。")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                } else {
+                    Picker("本地模型", selection: $runner.model) {
+                        Text("qwen3:14b（质量优先）").tag("qwen3:14b")
+                        Text("qwen3.5:9b（速度优先）").tag("qwen3.5:9b")
+                    }
+                    .pickerStyle(.menu)
+
+                    HStack {
+                        Button {
+                            Task { await tester.test(config: runner.config) }
+                        } label: {
+                            if tester.isTesting {
+                                ProgressView().controlSize(.small)
+                                Text("测试中…")
+                            } else {
+                                Text("测试 Ollama 连接")
+                            }
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(tester.isTesting)
+                        Spacer()
+                    }
+                    if !tester.result.isEmpty {
+                        Text(tester.result)
+                            .font(.caption)
+                            .foregroundStyle(tester.succeeded == true ? Color.green : Color.orange)
+                            .textSelection(.enabled)
+                    }
+                }
+            }
+            .formStyle(.grouped)
+        }
+        .padding(18)
+        .frame(minWidth: 560, minHeight: 480)
+        .onAppear {
+            if let idx = llmPresets.firstIndex(where: { $0.baseURL == runner.apiBaseURL }) {
+                selectedPreset = idx
+            }
         }
     }
 }
