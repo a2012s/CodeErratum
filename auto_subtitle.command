@@ -125,7 +125,7 @@ for input in "$@"; do
 
     echo "语音识别（语言: ${LANG_MODE}）..."
     # --vad：只识别有人声的片段；-mc 0：不携带上一段文本作为上下文；-sns：抑制非语音标记
-    # 三者一起解决 Whisper 在无对白片段上反复输出「チャンネル登録をお願いいたします」等循环幻觉
+    # 三者一起解决 Whisper 在无对白/纯音乐片段上反复输出同一句无意义字幕的循环幻觉
     # -vp 500 / -vo 0.5：给每段语音前后各留 0.5 秒并让相邻段重叠，减少 VAD 切断句子造成的误识别
     if whisper-cli --help 2>&1 | grep -q -- '--vad'; then
       WHISPER_OPTS=(--vad -vm "$VAD_MODEL_PATH" -mc 0 -sns -vp 500 -vo 0.5)
@@ -145,6 +145,33 @@ for input in "$@"; do
     [ -s "$src_srt" ] || { echo "识别失败，临时文件保留在 $tmp"; exit 1; }
     cue_count="$(grep -c -- '-->' "$src_srt" || true)"
     echo "识别完成，共 ${cue_count} 条字幕"
+
+    # 同时输出一份原语言 SRT（如 .ja.srt / .ko.srt），方便对照或自行翻译
+    # 可用 SUB_KEEP_ORIG=0 关闭
+    if [ "${SUB_KEEP_ORIG:-1}" != "0" ]; then
+      orig_lang="$LANG_MODE"
+      if [ "$orig_lang" = "auto" ] || [ -z "$orig_lang" ]; then
+        orig_lang="$(python3 - "$src_srt" <<'PY'
+import re, sys
+text = open(sys.argv[1], encoding="utf-8", errors="ignore").read(200000)
+if re.search(r"[\u3040-\u30ff]", text):
+    print("ja")
+elif re.search(r"[\uac00-\ud7af]", text):
+    print("ko")
+elif re.search(r"[\u4e00-\u9fff]", text):
+    print("zh")
+else:
+    print("orig")
+PY
+)"
+      fi
+      case "$orig_lang" in
+        zh-cn|zh-tw|zh-hans|zh-hant) orig_lang="zh" ;;
+      esac
+      orig_dst="${base}.${orig_lang}.srt"
+      cp "$src_srt" "$orig_dst"
+      echo "原文字幕 → $orig_dst"
+    fi
     KEEP_TMP="$tmp"
   fi
 

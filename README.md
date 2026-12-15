@@ -2,7 +2,7 @@
 
 一个 macOS 原生 GUI 工具：把**没有中文字幕的日语/韩语影视**自动转成中文字幕。语音识别在本机完成；翻译可选本地 Ollama 或在线大模型 API。选择本地后端时视频与字幕不会离开本机；选择在线后端时字幕文本会发送给对应服务商。
 
-核心链路：`ffmpeg` 抽音频 → `whisper.cpp` 语音识别 → 翻译（本地 Ollama / 在线 OpenAI 兼容 API）→ 输出与视频同名的 `.zh.srt`。
+核心链路：`ffmpeg` 抽音频 → `whisper.cpp` 语音识别 → 保存原语言 `.srt` → 翻译（本地 Ollama / 在线 OpenAI 兼容 API）→ 输出与视频同名的 `.zh.srt`。
 
 仓库镜像：[Gitee](https://gitee.com/a2012swjj/subtitle-studio) · [GitHub](https://github.com/a2012s/subtitle-studio)（两边同步，内容一致）
 
@@ -10,6 +10,7 @@
 
 - 拖入视频或已有 `.srt`，支持一次拖多个文件
 - 自动生成中文字幕，保留字幕编号与时间轴
+- 识别完成后先保存一份原语言字幕（如 `电影名.ja.srt` / `电影名.ko.srt`），再输出中文 `电影名.zh.srt`；可用 `SUB_KEEP_ORIG=0` 关闭
 - 语言可选：自动识别 / 日语 / 韩语
 - **翻译后端可选**：本地 Ollama（`qwen3:14b` / `qwen3.5:9b`）或在线 OpenAI 兼容 API
 - 在线 API 内置服务商预设（DeepSeek / OpenAI / 通义千问 / 智谱 / Moonshot / 硅基流动），也可自定义任意兼容接口
@@ -26,11 +27,11 @@
 
 根据整片实测，日语音频→中文字幕的端到端语义准确率约 **83–85%**。敬语、专有名词和时间轴建议人工抽查。
 
-**识别精度与重复幻觉**：影片里出现长时间无对白或纯背景音乐时，Whisper 可能循环输出同一句字幕（实测出现过连续几百条「チャンネル登録をお願いいたします」）。默认使用完整版 `large-v3` 模型（比 `large-v3-turbo` 日语识别更准），配合 **Silero VAD**（只识别有人声的片段，前后各留 0.5 秒并重叠以减少断句）、`-mc 0`（不携带上文）与 `-sns`；翻译前还会把连续 4 条及以上完全相同的字幕合并为 1 条作为兜底（可用 `SUB_DEDUPE_MIN` 调整）。
+**识别精度与重复幻觉**：影片里出现长时间无对白或纯背景音乐时，Whisper 可能循环输出同一句无意义字幕（实测曾连续输出数百条相同内容）。默认使用完整版 `large-v3` 模型（比 `large-v3-turbo` 日语识别更准），配合 **Silero VAD**（只识别有人声的片段，前后各留 0.5 秒并重叠以减少断句）、`-mc 0`（不携带上文）与 `-sns`；翻译前还会把连续 4 条及以上完全相同的字幕合并为 1 条作为兜底（可用 `SUB_DEDUPE_MIN` 调整）。
 
 翻译提示词会把原文当作「可能有同音误识别、断句过碎」的 ASR 结果，要求模型结合上下文推测真实含义再翻；在线翻译后端建议使用非 flash 的较强模型，轻量模型在断句多、口语密集的片子上容易翻偏。
 
-另外，低码率 RMVB 的音频（如 64kbps RealAudio）本身信息损失大，个别词（如「志望動機」被听成「死亡動機」）靠模型无法完全避免，属于素材上限。
+另外，低码率或低质量音源本身信息损失较大，个别同音、近音词容易被误识别成别的词，属于素材上限。
 
 macOS 系统自带字幕只支持英语语音生成英文字幕，也不支持把日/韩语音直接翻成中文字幕，所以本项目走本地模型链路。
 
@@ -144,12 +145,12 @@ open "字幕工坊.app"
 
    ```text
    译文 1-30/47
-   #1 原文：本日は結婚して3年になるんですよ…
-   #1 中文：我们结婚3年了…
+   #1 原文：こんにちは、はじめまして。
+   #1 中文：你好，初次见面。
    ```
 
 5. 日志支持直接选中复制，也可点右上角「复制日志」一键复制全部，或右键某一行单独复制
-6. 生成完成后，字幕保存在视频同目录：`电影名.zh.srt`
+6. 生成完成后，字幕保存在视频同目录：`电影名.zh.srt`（中文）与 `电影名.ja.srt`（原语言）
 
 播放器兼容性：
 
@@ -168,6 +169,7 @@ open "字幕工坊.app"
 SUB_LANG=ja              # ja / ko / auto
 SUB_BATCH=30             # 每批翻译的字幕条数
 SUB_DEDUPE_MIN=4         # 连续重复>=N 条相同字幕合并为 1 条；0 关闭
+SUB_KEEP_ORIG=1          # 同时输出原语言 .srt；0 关闭
 
 # 本地 Ollama 后端
 TRANSLATE_BACKEND=ollama
@@ -197,7 +199,7 @@ TRANSLATE_BACKEND=openai LLM_BASE_URL=https://api.openai.com/v1 \
 ├── SubtitleStudio.swift     # macOS GUI 源码（SwiftUI + AppKit）
 ├── Info.plist               # App 配置
 ├── AppIcon.icns             # 应用图标
-├── auto_subtitle.command    # 一键流水线：抽音频 → 识别 → 翻译
+├── auto_subtitle.command    # 一键流水线：抽音频 → 识别 → 保存原文 SRT → 翻译
 ├── translate_srt.py         # SRT 翻译模块，支持 Ollama 与 OpenAI 兼容 API，含 --test 连接测试
 ├── build_app.sh             # 构建 .app
 ├── LICENSE                  # MIT

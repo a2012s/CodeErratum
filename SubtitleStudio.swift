@@ -874,7 +874,7 @@ struct ContentView: View {
                         .foregroundStyle(Color.accentColor)
                     Text(runner.isRunning ? "正在处理中…" : "把视频或 .srt 文件拖到这里")
                         .font(.headline)
-                    Text("支持 mp4 / mkv / mov / srt，可一次拖入多个")
+                    Text("支持 mp4 / mkv / mov / srt，可一次拖入多个；识别后会保留原语言 .srt")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     Button("或点击选择文件") { showImporter = true }
@@ -1119,7 +1119,7 @@ struct ContentView: View {
 
     private var footer: some View {
         HStack {
-            Text("输出：与视频同名的 .zh.srt，IINA/VLC/mpv 可加载")
+            Text("输出：与视频同名的 .zh.srt（中文）及原语言 .ja/.ko.srt，IINA/VLC/mpv 可加载")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
             if let logURL = runner.logFileURL {
