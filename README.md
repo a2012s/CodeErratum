@@ -54,7 +54,31 @@ curl -L -o ~/.cache/whisper/ggml-large-v3-turbo.bin \
 
 模型体积：`ggml-large-v3-turbo` 约 1.6GB，`qwen3:14b` 约 9GB。请预留足够磁盘空间。
 
-## 构建 App
+## 下载发行版（无需编译）
+
+[Gitee Releases](https://gitee.com/a2012swjj/subtitle-studio/releases) 提供编译好的 App：
+
+- 直接下载：[SubtitleStudio-1.0.0-macos-arm64.zip](https://gitee.com/a2012swjj/subtitle-studio/releases/download/v1.0.0/SubtitleStudio-1.0.0-macos-arm64.zip)
+- 适用：**Apple Silicon（M 系列）+ macOS 14 及以上**
+- Intel Mac 请下载源码后用命令行脚本，GUI 版当前只编译 arm64
+
+安装步骤：
+
+1. 下载 zip 并解压，得到 `SubtitleStudio.app`
+2. 拖进「应用程序」文件夹
+3. **首次打开**：按住 Control 点击图标 → 选择「打开」→ 在弹出的对话框中再点「打开」
+
+> 为什么不能直接双击？发行版用的是 ad-hoc 签名，没有 Apple Developer ID 公证，macOS Gatekeeper 会拦截首次启动。右键打开只需做一次，之后可正常双击。若右键菜单没有「打开」，在终端执行：
+>
+> ```bash
+> xattr -cr /Applications/SubtitleStudio.app
+> ```
+>
+> 想彻底去掉这个提示，需要加入 Apple Developer Program（年费）并用 Developer ID 签名 + 公证。
+
+下载后仍需按上面的「安装依赖」准备好 ffmpeg、whisper-cli 和 Ollama；App 启动时会自检并提示缺什么。
+
+## 从源码构建 App
 
 ```bash
 git clone https://gitee.com/a2012swjj/subtitle-studio.git
