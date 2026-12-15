@@ -6,6 +6,7 @@
 # 其他：SUB_LANG=ja|ko|auto（默认 auto），SUB_BATCH=30
 set -euo pipefail
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+export PYTHONUNBUFFERED=1
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 MODEL_PATH="${SUB_MODEL:-$HOME/.cache/whisper/ggml-large-v3-turbo.bin}"
@@ -91,14 +92,29 @@ for input in "$@"; do
   else
     tmp="$(mktemp -d /tmp/autosubs.XXXXXX)"
     echo "抽取音频..."
-    ffmpeg -nostdin -hide_banner -loglevel error -stats -y -i "$input" \
-      -vn -ac 1 -ar 16000 -c:a pcm_s16le "$tmp/audio.wav"
+    if ! ffmpeg -nostdin -hide_banner -loglevel error -y -i "$input" \
+      -vn -ac 1 -ar 16000 -c:a pcm_s16le "$tmp/audio.wav"; then
+      echo "抽取音频失败，无法读取该视频。"
+      exit 1
+    fi
+    [ -s "$tmp/audio.wav" ] || { echo "抽取音频失败：音频为空"; exit 1; }
+
+    # 16kHz 单声道 s16le = 32000 字节/秒，用文件大小算时长供界面显示进度
+    dur_sec="$(($(stat -f%z "$tmp/audio.wav") / 32000))"
+    printf '音频时长: %02d:%02d:%02d\n' $((dur_sec / 3600)) $(((dur_sec % 3600) / 60)) $((dur_sec % 60))
 
     echo "语音识别（语言: ${LANG_MODE}）..."
-    whisper-cli -m "$MODEL_PATH" -l "$LANG_MODE" \
-      -osrt -of "$tmp/asr" -f "$tmp/audio.wav"
+    if ! whisper-cli -m "$MODEL_PATH" -l "$LANG_MODE" -np \
+      -osrt -of "$tmp/asr" -f "$tmp/audio.wav" 2>"$tmp/whisper.log"; then
+      echo "语音识别失败："
+      tail -20 "$tmp/whisper.log"
+      echo "临时文件保留在 $tmp"
+      exit 1
+    fi
     src_srt="$tmp/asr.srt"
     [ -s "$src_srt" ] || { echo "识别失败，临时文件保留在 $tmp"; exit 1; }
+    cue_count="$(grep -c -- '-->' "$src_srt" || true)"
+    echo "识别完成，共 ${cue_count} 条字幕"
     KEEP_TMP="$tmp"
   fi
 
@@ -107,7 +123,7 @@ for input in "$@"; do
   else
     echo "翻译成中文（本地 Ollama: ${OLLAMA_MODEL}）..."
   fi
-  python3 "$SCRIPT_DIR/translate_srt.py" "$src_srt" "$dst"
+  python3 -u "$SCRIPT_DIR/translate_srt.py" "$src_srt" "$dst"
 
   if [ -n "${KEEP_TMP:-}" ]; then
     rm -rf "$KEEP_TMP"

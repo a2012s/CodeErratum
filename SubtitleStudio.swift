@@ -42,6 +42,11 @@ struct TranslationConfig {
     var modelLabel: String {
         backend == .online ? apiModel : ollamaModel
     }
+
+    /// 从剪贴板粘贴的 Key/地址/模型名常带换行或空格，传给脚本前统一清理
+    var cleanBaseURL: String { baseURL.trimmingCharacters(in: .whitespacesAndNewlines) }
+    var cleanAPIKey: String { apiKey.trimmingCharacters(in: .whitespacesAndNewlines) }
+    var cleanAPIModel: String { apiModel.trimmingCharacters(in: .whitespacesAndNewlines) }
 }
 
 struct LLMProviderPreset: Identifiable {
@@ -84,6 +89,9 @@ struct Job: Identifiable, Equatable {
     let url: URL
     var status: JobStatus = .waiting
     var outputURL: URL?
+    var durationSeconds: Double = 0
+    var progress: Double = 0
+    var detail: String = ""
 
     static func == (a: Job, b: Job) -> Bool { a.id == b.id }
 }
@@ -346,9 +354,9 @@ final class ConnectionTester: ObservableObject {
             env["TRANSLATE_BACKEND"] = config.backend.rawValue
             env["OLLAMA_HOST"] = "http://127.0.0.1:11434"
             env["OLLAMA_MODEL"] = config.ollamaModel
-            env["LLM_BASE_URL"] = config.baseURL
-            env["LLM_API_KEY"] = config.apiKey
-            env["LLM_MODEL"] = config.apiModel
+            env["LLM_BASE_URL"] = config.cleanBaseURL
+            env["LLM_API_KEY"] = config.cleanAPIKey
+            env["LLM_MODEL"] = config.cleanAPIModel
             proc.environment = env
             let out = Pipe()
             let err = Pipe()
@@ -403,6 +411,8 @@ final class SubtitleRunner: ObservableObject {
         didSet { UserDefaults.standard.set(apiModel, forKey: "llmModel") }
     }
     @Published var autoStart = true
+    @Published var startedAt: Date?
+    @Published private(set) var logFileURL: URL?
 
     var config: TranslationConfig {
         TranslationConfig(backend: backend, ollamaModel: model,
@@ -412,7 +422,8 @@ final class SubtitleRunner: ObservableObject {
     private var process: Process?
     private var currentPath: String?
     private var logBuffer = ""
-    private let maxLogLines = 400
+    private var logHandle: FileHandle?
+    private let maxLogLines = 20000
 
     init() {
         let d = UserDefaults.standard
@@ -455,6 +466,8 @@ final class SubtitleRunner: ObservableObject {
 
         let pending = jobs.filter { $0.status == .waiting || $0.status == .failed }
         isRunning = true
+        startedAt = Date()
+        openLogFile()
         appendLog("启动：\(pending.count) 个待处理文件，翻译后端 \(backend.label)")
 
         let proc = Process()
@@ -464,9 +477,10 @@ final class SubtitleRunner: ObservableObject {
         env["SUB_LANG"] = language.rawValue
         env["TRANSLATE_BACKEND"] = backend.rawValue
         env["OLLAMA_MODEL"] = model
-        env["LLM_BASE_URL"] = apiBaseURL
-        env["LLM_API_KEY"] = apiKey
-        env["LLM_MODEL"] = apiModel
+        env["LLM_BASE_URL"] = config.cleanBaseURL
+        env["LLM_API_KEY"] = config.cleanAPIKey
+        env["LLM_MODEL"] = config.cleanAPIModel
+        env["PYTHONUNBUFFERED"] = "1"
         proc.environment = env
 
         let pipe = Pipe()
@@ -485,13 +499,16 @@ final class SubtitleRunner: ObservableObject {
             Task { @MainActor in
                 pipe.fileHandleForReading.readabilityHandler = nil
                 self.process = nil
+                self.flushLogBuffer()
                 if terminated.terminationStatus != 0 {
                     for i in self.jobs.indices {
                         if self.jobs[i].status != .done { self.jobs[i].status = .failed }
                     }
                 }
                 self.isRunning = false
+                self.startedAt = nil
                 self.appendLog("进程结束，退出码 \(terminated.terminationStatus)")
+                self.closeLogFile()
             }
         }
 
@@ -506,6 +523,12 @@ final class SubtitleRunner: ObservableObject {
 
     func stop() {
         guard let process, process.isRunning else { return }
+        // 先终止脚本的子进程（whisper-cli / python），否则只杀 bash 会留下孤儿进程继续跑
+        let children = Process()
+        children.executableURL = URL(fileURLWithPath: "/usr/bin/pkill")
+        children.arguments = ["-TERM", "-P", "\(process.processIdentifier)"]
+        try? children.run()
+        children.waitUntilExit()
         process.terminate()
         appendLog("已请求停止")
     }
@@ -517,16 +540,86 @@ final class SubtitleRunner: ObservableObject {
 
     private func consume(_ text: String) {
         logBuffer += text
-        while let idx = logBuffer.firstIndex(of: "\n") {
+        while let idx = logBuffer.firstIndex(where: { $0 == "\n" || $0 == "\r" || $0 == "\r\n" }) {
             let line = String(logBuffer[..<idx])
             logBuffer.removeSubrange(logBuffer.startIndex...idx)
             handle(line)
         }
     }
 
+    private func flushLogBuffer() {
+        let rest = logBuffer
+        logBuffer = ""
+        guard !rest.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        handle(rest)
+    }
+
+    private func isNoise(_ line: String) -> Bool {
+        let prefixes = [
+            "ggml_", "load_backend:", "whisper_model_load", "whisper_init_state",
+            "whisper_print_timings", "system_info:", "whisper_full_with_state",
+            "read_audio_data:", "output_srt:", "whisper_cli:"
+        ]
+        if prefixes.contains(where: { line.hasPrefix($0) }) { return true }
+        // ffmpeg 的统计进度行（旧版脚本 -stats 产生，含 \r）
+        if line.hasPrefix("frame=") || line.hasPrefix("size=") { return true }
+        // rmvb/rm 容器的索引告警，无害但不理解会以为出错
+        if line.contains("Invalid stream index") && line.hasPrefix("[in#") { return true }
+        return false
+    }
+
+    /// 解析 whisper-cli 的片段行 `[00:00:05.760 --> 00:00:13.260]  文本`，返回结束时间（秒）
+    private func segmentEndSeconds(_ line: String) -> Double? {
+        guard line.hasPrefix("["), let arrow = line.range(of: " --> ") else { return nil }
+        let rest = line[arrow.upperBound...]
+        guard let close = rest.firstIndex(of: "]") else { return nil }
+        let stamp = rest[..<close].trimmingCharacters(in: .whitespaces)
+        let parts = stamp.split(separator: ":")
+        guard parts.count == 3 else { return nil }
+        let h = Double(parts[0]) ?? 0
+        let m = Double(parts[1]) ?? 0
+        let s = Double(parts[2].replacingOccurrences(of: ",", with: ".")) ?? 0
+        return h * 3600 + m * 60 + s
+    }
+
+    private func clock(_ seconds: Double) -> String {
+        let t = Int(max(0, seconds))
+        return String(format: "%02d:%02d:%02d", t / 3600, (t % 3600) / 60, t % 60)
+    }
+
+    private func parseClock(_ text: String) -> Double? {
+        let parts = text.split(separator: ":")
+        guard parts.count == 3,
+              let h = Double(parts[0]), let m = Double(parts[1]), let s = Double(parts[2]) else { return nil }
+        return h * 3600 + m * 60 + s
+    }
+
+    private var currentIndex: Int? {
+        guard let currentPath else { return nil }
+        return jobs.firstIndex(where: { $0.url.path == currentPath })
+    }
+
     private func handle(_ line: String) {
         let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        if isNoise(trimmed) { return }
+
+        // 识别片段行：更新进度并保留文本
+        if let endSec = segmentEndSeconds(trimmed) {
+            if let idx = currentIndex, jobs[idx].status == .recognizing {
+                let total = jobs[idx].durationSeconds
+                if total > 0 {
+                    let p = min(0.995, max(0, endSec / total))
+                    jobs[idx].progress = p
+                    jobs[idx].detail = "\(Int(p * 100))% · \(clock(endSec)) / \(clock(total))"
+                } else {
+                    jobs[idx].detail = "已识别到 \(clock(endSec))"
+                }
+            }
+            appendLog(trimmed)
+            return
+        }
+
         appendLog(trimmed)
 
         if trimmed.hasPrefix("==== 处理: ") {
@@ -536,20 +629,71 @@ final class SubtitleRunner: ObservableObject {
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             currentPath = path
             setStatus(path, .extracting)
+            if let idx = currentIndex {
+                jobs[idx].progress = 0
+                jobs[idx].detail = ""
+                jobs[idx].durationSeconds = 0
+            }
+        } else if trimmed.hasPrefix("音频时长: ") {
+            if let idx = currentIndex,
+               let sec = parseClock(trimmed.replacingOccurrences(of: "音频时长: ", with: "")) {
+                jobs[idx].durationSeconds = sec
+                putDetail(idx, "音频 \(clock(sec))")
+            }
         } else if trimmed.contains("语音识别") {
             setStatus(currentPath, .recognizing)
+        } else if trimmed.hasPrefix("识别完成") {
+            if let idx = currentIndex {
+                jobs[idx].progress = 1
+                putDetail(idx, trimmed)
+            }
         } else if trimmed.contains("翻译成中文") || trimmed.contains("检测到 SRT") {
             setStatus(currentPath, .translating)
+            if let idx = currentIndex {
+                jobs[idx].progress = 0
+                jobs[idx].detail = ""
+            }
+        } else if trimmed.hasPrefix("翻译 ") && trimmed.contains("/") {
+            // 例如：翻译 31-60/1234 ...（本批请求进行中，进度先不前进）
+            setStatus(currentPath, .translating)
+            if let idx = currentIndex, let slash = trimmed.firstIndex(of: "/") {
+                let left = trimmed[..<slash]
+                let right = trimmed[slash...].dropFirst()
+                let totalStr = String(right.prefix { $0.isNumber })
+                let rangeStr = String(left.dropFirst("翻译 ".count))
+                if let total = Int(totalStr), total > 0 {
+                    putDetail(idx, "正在翻译 \(rangeStr)/\(total) 条")
+                }
+            }
+        } else if trimmed.hasPrefix("译文 ") && trimmed.contains("/") {
+            // 例如：译文 31-60/1234（本批已翻译完成）
+            setStatus(currentPath, .translating)
+            if let idx = currentIndex, let slash = trimmed.firstIndex(of: "/") {
+                let left = trimmed[..<slash]
+                let right = trimmed[slash...].dropFirst()
+                let totalStr = String(right.prefix { $0.isNumber })
+                let endStr = String((left.split(separator: "-").last ?? left).filter { $0.isNumber })
+                if let total = Int(totalStr), total > 0, let end = Int(endStr) {
+                    let p = min(1, Double(end) / Double(total))
+                    jobs[idx].progress = p
+                    putDetail(idx, "\(end)/\(total) 条")
+                }
+            }
         } else if trimmed.hasPrefix("完成 → ") {
             let path = String(trimmed.dropFirst("完成 → ".count))
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             if let idx = jobs.firstIndex(where: { $0.url.path == currentPath }) {
                 jobs[idx].status = .done
                 jobs[idx].outputURL = URL(fileURLWithPath: path)
+                jobs[idx].progress = 1
+                jobs[idx].detail = ""
             }
-        } else if trimmed.hasPrefix("翻译 ") {
-            setStatus(currentPath, .translating)
         }
+    }
+
+    private func putDetail(_ idx: Int, _ text: String) {
+        guard jobs.indices.contains(idx), jobs[idx].status != .done else { return }
+        jobs[idx].detail = text
     }
 
     private func setStatus(_ path: String?, _ status: JobStatus) {
@@ -557,9 +701,28 @@ final class SubtitleRunner: ObservableObject {
         if jobs[idx].status != .done { jobs[idx].status = status }
     }
 
+    private func openLogFile() {
+        let fm = FileManager.default
+        let dir = fm.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Logs/SubtitleStudio", isDirectory: true)
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        let url = dir.appendingPathComponent("latest.log")
+        fm.createFile(atPath: url.path, contents: nil)
+        logHandle = try? FileHandle(forWritingTo: url)
+        logFileURL = url
+    }
+
+    private func closeLogFile() {
+        try? logHandle?.close()
+        logHandle = nil
+    }
+
     private func appendLog(_ line: String) {
         logs.append(line)
         if logs.count > maxLogLines { logs.removeFirst(logs.count - maxLogLines) }
+        if let handle = logHandle, let data = (line + "\n").data(using: .utf8) {
+            try? handle.write(contentsOf: data)
+        }
     }
 }
 
@@ -572,6 +735,8 @@ struct ContentView: View {
     @State private var showImporter = false
     @State private var showEnvDetail = false
     @State private var showAPISettings = false
+    @State private var copiedLogs = false
+    @State private var now = Date()
 
     private var importerTypes: [UTType] {
         var types: [UTType] = [.movie, .audiovisualContent, .text, .data]
@@ -591,9 +756,15 @@ struct ContentView: View {
             footer
         }
         .padding(18)
-        .frame(minWidth: 780, minHeight: 720)
+        .frame(minWidth: 780, minHeight: 840)
         .navigationTitle("字幕工坊")
         .onAppear { recheck() }
+        .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { now = $0 }
+        .onReceive(NotificationCenter.default.publisher(for: .openSubtitleFiles)) { note in
+            if let urls = note.object as? [URL], !urls.isEmpty {
+                addFiles(urls)
+            }
+        }
         .onChange(of: runner.backend) { _, _ in recheck() }
         .onChange(of: runner.model) { _, _ in recheck() }
         .onChange(of: runner.apiBaseURL) { _, _ in recheck() }
@@ -795,9 +966,10 @@ struct ContentView: View {
                                     }
                                 }
                                 Spacer()
-                                Text(job.status.rawValue)
+                                Text(job.detail.isEmpty ? job.status.rawValue : "\(job.status.rawValue) \(job.detail)")
                                     .font(.caption)
                                     .foregroundStyle(job.status.color)
+                                    .lineLimit(1)
                                 if job.status == .done {
                                     Button("显示") { runner.reveal(job) }
                                         .buttonStyle(.borderless)
@@ -814,9 +986,20 @@ struct ContentView: View {
         }
     }
 
+    private var activeJob: Job? {
+        runner.jobs.first { $0.status == .extracting || $0.status == .recognizing || $0.status == .translating }
+    }
+
     private var progressBar: some View {
         HStack(spacing: 10) {
-            if runner.isRunning {
+            if let job = activeJob {
+                ProgressView(value: min(1, max(0, job.progress)), total: 1)
+                    .frame(maxWidth: .infinity)
+                Text(progressLabel(job))
+                    .font(.caption)
+                    .monospacedDigit()
+                    .lineLimit(1)
+            } else if runner.isRunning {
                 ProgressView(value: Double(runner.doneCount), total: Double(max(runner.jobs.count, 1)))
                 Text("\(runner.doneCount)/\(runner.jobs.count)")
                     .font(.caption)
@@ -825,32 +1008,97 @@ struct ContentView: View {
                 Text("就绪").font(.caption).foregroundStyle(.secondary)
             }
         }
+        .frame(height: 18)
+    }
+
+    private func progressLabel(_ job: Job) -> String {
+        var parts: [String] = [job.status.rawValue]
+        if !job.detail.isEmpty { parts.append(job.detail) }
+        if runner.isRunning, let start = runner.startedAt {
+            let elapsed = Int(max(0, now.timeIntervalSince(start)))
+            parts.append("已用时 " + String(format: "%02d:%02d", elapsed / 60, elapsed % 60))
+        }
+        return parts.joined(separator: " · ")
     }
 
     private var logPanel: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("运行日志").font(.caption.bold()).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Text("运行日志").font(.caption.bold()).foregroundStyle(.secondary)
+                Text("共 \(runner.logs.count) 行")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                if copiedLogs {
+                    Text("已复制到剪贴板")
+                        .font(.caption2)
+                        .foregroundStyle(.green)
+                }
+                Button(copiedLogs ? "已复制" : "复制日志") { copyAllLogs() }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(runner.logs.isEmpty)
+            }
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 1) {
+                    LazyVStack(alignment: .leading, spacing: 2) {
                         ForEach(Array(runner.logs.enumerated()), id: \.offset) { offset, line in
                             Text(line)
                                 .font(.system(size: 11, design: .monospaced))
-                                .foregroundStyle(.primary)
+                                .fontWeight(logWeight(line))
+                                .foregroundStyle(logColor(line))
                                 .textSelection(.enabled)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .id(offset)
+                                .contextMenu {
+                                    Button("复制这一行") { copyText(line) }
+                                    Button("复制全部日志") { copyAllLogs() }
+                                }
                         }
                     }
-                    .padding(6)
+                    .padding(8)
                 }
                 .background(Color.black.opacity(0.04))
                 .cornerRadius(8)
-                .frame(height: 120)
+                .frame(height: 250)
                 .onChange(of: runner.logs.count) { _, _ in
+                    guard !runner.logs.isEmpty else { return }
                     proxy.scrollTo(runner.logs.count - 1, anchor: .bottom)
                 }
             }
+            Text("提示：可选中文字按 ⌘C 复制，或点右上角「复制日志」；右键某一行可单独复制。翻译阶段会成对显示「原文 / 中文」。")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private func logColor(_ line: String) -> Color {
+        if line.hasPrefix("译文 ") && line.contains("/") { return .accentColor }
+        if line.hasPrefix("#") {
+            if line.contains(" 中文：") { return .primary }
+            if line.contains(" 原文：") { return .secondary }
+        }
+        return .primary
+    }
+
+    private func logWeight(_ line: String) -> Font.Weight {
+        if line.hasPrefix("译文 ") && line.contains("/") { return .bold }
+        if line.hasPrefix("#") && line.contains(" 中文：") { return .semibold }
+        return .regular
+    }
+
+    private func copyText(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+
+    private func copyAllLogs() {
+        guard !runner.logs.isEmpty else { return }
+        copyText(runner.logs.joined(separator: "\n"))
+        copiedLogs = true
+        Task {
+            try? await Task.sleep(nanoseconds: 1_800_000_000)
+            copiedLogs = false
         }
     }
 
@@ -859,6 +1107,13 @@ struct ContentView: View {
             Text("输出：与视频同名的 .zh.srt，IINA/VLC/mpv 可加载")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
+            if let logURL = runner.logFileURL {
+                Button("打开日志文件") {
+                    NSWorkspace.shared.activateFileViewerSelecting([logURL])
+                }
+                .buttonStyle(.borderless)
+                .font(.caption2)
+            }
             Spacer()
             Text("开源版 · 本地识别 + 本地/在线翻译")
                 .font(.caption2)
@@ -1070,7 +1325,40 @@ struct APISettingsView: View {
 
 @main
 struct SubtitleStudioApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+
     var body: some Scene {
-        WindowGroup { ContentView() }
+        // 单窗口：WindowGroup 在同一文件被系统「打开方式」触发时会多开一个窗口，
+        // 两个窗口各有一份 runner，会重复启动任务。字幕工坊只需要一个主窗口。
+        Window("字幕工坊", id: "main") {
+            ContentView()
+        }
+        .defaultSize(width: 900, height: 880)
+    }
+}
+
+extension Notification.Name {
+    static let openSubtitleFiles = Notification.Name("SubtitleStudio.openFiles")
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    // 支持「打开方式 / 拖到 Dock 图标 / open -a 字幕工坊 视频」
+    func application(_ application: NSApplication, open urls: [URL]) {
+        // 窗口被关掉时先把主窗口调回来，保证 ContentView 能收到通知
+        if let window = application.windows.first(where: { $0.canBecomeMain }) {
+            window.makeKeyAndOrderFront(nil)
+        }
+        NotificationCenter.default.post(name: .openSubtitleFiles, object: urls)
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag, let window = sender.windows.first(where: { $0.canBecomeMain }) {
+            window.makeKeyAndOrderFront(nil)
+        }
+        return true
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        false
     }
 }

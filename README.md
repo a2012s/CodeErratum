@@ -17,6 +17,9 @@
 - 密钥只写入本机 `UserDefaults`，不上传
 - 启动时环境自检随翻译后端切换：在线模式不再要求 Ollama
 - 环境缺失时，一键复制诊断信息给 WorkBuddy 自动配置
+- **运行日志可复制**：支持选中文字 ⌘C、右上角「复制日志」一键复制全部、右键复制单行
+- **翻译过程实时显示中文**：每批翻译完成后，日志按 `#编号 原文：…` / `#编号 中文：…` 成对输出，并标注本批范围（如 `译文 1-30/47`）
+- 单窗口运行，重复拖入/用 App 打开文件不会重复启动任务
 - 完成后可在 Finder 中直接定位字幕文件
 
 ## 效果边界
@@ -89,7 +92,7 @@ LLM_MODEL=deepseek-chat \
 
 [Gitee Releases](https://gitee.com/a2012swjj/subtitle-studio/releases) 提供编译好的 App：
 
-- 直接下载（v1.1.0）：[Gitee](https://gitee.com/a2012swjj/subtitle-studio/releases/download/v1.1.0/SubtitleStudio-1.1.0-macos-arm64.zip) · [GitHub](https://github.com/a2012s/subtitle-studio/releases/download/v1.1.0/SubtitleStudio-1.1.0-macos-arm64.zip)
+- 直接下载（v1.2.0）：[Gitee](https://gitee.com/a2012swjj/subtitle-studio/releases/download/v1.2.0/SubtitleStudio-1.2.0-macos-arm64.zip) · [GitHub](https://github.com/a2012s/subtitle-studio/releases/download/v1.2.0/SubtitleStudio-1.2.0-macos-arm64.zip)
 - 适用：**Apple Silicon（M 系列）+ macOS 14 及以上**
 - Intel Mac 请下载源码后用命令行脚本，GUI 版当前只编译 arm64
 
@@ -125,7 +128,16 @@ open "字幕工坊.app"
 1. 打开「字幕工坊」
 2. 等待顶部环境检查显示“环境就绪”
 3. 把视频文件拖进窗口，或点击“选择文件”
-4. 生成完成后，字幕保存在视频同目录：`电影名.zh.srt`
+4. 运行日志区会实时滚动：语音识别阶段显示带时间轴的原文片段；翻译阶段按批显示对照结果：
+
+   ```text
+   译文 1-30/47
+   #1 原文：本日は結婚して3年になるんですよ…
+   #1 中文：我们结婚3年了…
+   ```
+
+5. 日志支持直接选中复制，也可点右上角「复制日志」一键复制全部，或右键某一行单独复制
+6. 生成完成后，字幕保存在视频同目录：`电影名.zh.srt`
 
 播放器兼容性：
 
