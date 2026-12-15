@@ -4,6 +4,8 @@
 
 核心链路：`ffmpeg` 抽音频 → `whisper.cpp` 语音识别 → `Ollama` 本地大模型翻译 → 输出与视频同名的 `.zh.srt`。
 
+仓库镜像：[Gitee](https://gitee.com/a2012swjj/subtitle-studio) · [GitHub](https://github.com/a2012s/subtitle-studio)（两边同步，内容一致）
+
 ## 功能
 
 - 拖入视频或已有 `.srt`，支持一次拖多个文件
