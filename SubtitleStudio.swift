@@ -117,6 +117,7 @@ final class EnvironmentChecker: ObservableObject {
     var hasMissingRequired: Bool { !missingRequired.isEmpty }
 
     private let whisperModelName = "ggml-large-v3-turbo.bin"
+    private let vadModelName = "ggml-silero-v5.1.2.bin"
 
     func check(config: TranslationConfig) async {
         isChecking = true
@@ -178,6 +179,16 @@ final class EnvironmentChecker: ObservableObject {
             fix: "mkdir -p ~/.cache/whisper && curl -L -o ~/.cache/whisper/\(whisperModelName) https://hf-mirror.com/ggerganov/whisper.cpp/resolve/main/\(whisperModelName)",
             required: true))
 
+        let vadURL = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".cache/whisper/\(vadModelName)")
+        let vadSize = (try? FileManager.default.attributesOfItem(atPath: vadURL.path)[.size] as? NSNumber)?.intValue ?? 0
+        let vadOK = vadSize > 500_000
+        result.append(EnvItem(
+            id: "vad-model", title: "VAD 模型 silero-v5.1.2（抑制无对白片段幻觉）", ok: vadOK,
+            detail: vadOK ? String(format: "%.0f KB，已启用", Double(vadSize) / 1024) : "未下载或文件不完整",
+            fix: "mkdir -p ~/.cache/whisper && curl -L -o ~/.cache/whisper/\(vadModelName) https://hf-mirror.com/ggml-org/whisper-vad/resolve/main/\(vadModelName)",
+            required: true))
+
         let brew = findBinary(["brew"])
         result.append(EnvItem(
             id: "brew", title: "Homebrew（可选，便于安装）", ok: brew != nil,
@@ -233,7 +244,7 @@ final class EnvironmentChecker: ObservableObject {
         【请执行】
         1. 安装缺失的命令行工具（ffmpeg、whisper.cpp）。
         \(config.backend == .ollama ? "2. 启动 Ollama 服务并拉取模型 \(config.ollamaModel)。" : "2. 在线 API 模式无需安装 Ollama；请在 App「API 设置」中填写 Base URL、API Key 与模型名，并点「测试连接」验证。")
-        3. 下载 whisper large-v3-turbo 到 ~/.cache/whisper/，优先使用 hf-mirror 源。
+        3. 下载 whisper large-v3-turbo 与 VAD 模型 silero-v5.1.2 到 ~/.cache/whisper/，优先使用 hf-mirror 源。
         4. 重新打开「字幕工坊」，确认环境检查面板全部为“就绪”。
         5. 如果发现 App 源码或内置脚本有兼容问题，直接修复并重新编译。
 
@@ -267,6 +278,10 @@ final class EnvironmentChecker: ObservableObject {
         if items.first(where: { $0.id == "whisper-model" })?.ok == false {
             commands.append("mkdir -p ~/.cache/whisper")
             commands.append("curl -L -o ~/.cache/whisper/ggml-large-v3-turbo.bin https://hf-mirror.com/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo.bin")
+        }
+        if items.first(where: { $0.id == "vad-model" })?.ok == false {
+            commands.append("mkdir -p ~/.cache/whisper")
+            commands.append("curl -L -o ~/.cache/whisper/ggml-silero-v5.1.2.bin https://hf-mirror.com/ggml-org/whisper-vad/resolve/main/ggml-silero-v5.1.2.bin")
         }
         if commands.isEmpty { return "# 环境已就绪，无需安装命令" }
         return commands.joined(separator: "\n")

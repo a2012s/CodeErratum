@@ -12,8 +12,12 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 MODEL_PATH="${SUB_MODEL:-$HOME/.cache/whisper/ggml-large-v3-turbo.bin}"
 MODEL_URL="${SUB_MODEL_URL:-https://hf-mirror.com/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo.bin}"
 MODEL_URL_FALLBACK="https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo.bin"
+VAD_MODEL_PATH="${SUB_VAD_MODEL:-$HOME/.cache/whisper/ggml-silero-v5.1.2.bin}"
+VAD_MODEL_URL="${SUB_VAD_MODEL_URL:-https://hf-mirror.com/ggml-org/whisper-vad/resolve/main/ggml-silero-v5.1.2.bin}"
+VAD_MODEL_URL_FALLBACK="https://huggingface.co/ggml-org/whisper-vad/resolve/main/ggml-silero-v5.1.2.bin"
 LANG_MODE="${SUB_LANG:-auto}"
 MIN_MODEL_SIZE="${SUB_MIN_MODEL_SIZE:-100000000}"
+VAD_MIN_SIZE="${SUB_VAD_MIN_SIZE:-500000}"
 TRANSLATE_BACKEND="${TRANSLATE_BACKEND:-ollama}"
 OLLAMA_HOST="${OLLAMA_HOST:-http://127.0.0.1:11434}"
 OLLAMA_MODEL="${OLLAMA_MODEL:-qwen3:14b}"
@@ -51,6 +55,22 @@ if [ "$needs_asr" -eq 1 ]; then
   MODEL_SIZE="$(stat -f%z "$MODEL_PATH" 2>/dev/null || echo 0)"
   if [ "$MODEL_SIZE" -lt "$MIN_MODEL_SIZE" ]; then
     echo "whisper 模型文件异常（$MODEL_SIZE bytes），请删除 $MODEL_PATH 后重试。"
+    exit 1
+  fi
+
+  # VAD（Silero）用于跳过无对白/纯音乐片段，避免 Whisper 在静音或背景音乐上循环幻觉
+  if [ ! -s "$VAD_MODEL_PATH" ]; then
+    echo "首次运行：下载 VAD 语音检测模型（约 0.9MB）..."
+    mkdir -p "$(dirname "$VAD_MODEL_PATH")"
+    if ! curl -L --fail --retry 3 --retry-delay 2 -o "$VAD_MODEL_PATH.part" "$VAD_MODEL_URL"; then
+      echo "镜像下载失败，尝试 huggingface.co ..."
+      curl -L --fail --retry 3 --retry-delay 2 -o "$VAD_MODEL_PATH.part" "$VAD_MODEL_URL_FALLBACK"
+    fi
+    mv "$VAD_MODEL_PATH.part" "$VAD_MODEL_PATH"
+  fi
+  VAD_SIZE="$(stat -f%z "$VAD_MODEL_PATH" 2>/dev/null || echo 0)"
+  if [ "$VAD_SIZE" -lt "$VAD_MIN_SIZE" ]; then
+    echo "VAD 模型文件异常（$VAD_SIZE bytes），请删除 $VAD_MODEL_PATH 后重试。"
     exit 1
   fi
 fi
@@ -104,7 +124,16 @@ for input in "$@"; do
     printf '音频时长: %02d:%02d:%02d\n' $((dur_sec / 3600)) $(((dur_sec % 3600) / 60)) $((dur_sec % 60))
 
     echo "语音识别（语言: ${LANG_MODE}）..."
+    # --vad：只识别有人声的片段；-mc 0：不携带上一段文本作为上下文；-sns：抑制非语音标记
+    # 三者一起解决 Whisper 在无对白片段上反复输出「チャンネル登録をお願いいたします」等循环幻觉
+    if whisper-cli --help 2>&1 | grep -q -- '--vad'; then
+      WHISPER_OPTS=(--vad -vm "$VAD_MODEL_PATH" -mc 0 -sns)
+    else
+      echo "提示：当前 whisper-cli 不支持 VAD，已退回关闭上下文模式；建议 brew upgrade whisper-cpp"
+      WHISPER_OPTS=(-mc 0 -sns)
+    fi
     if ! whisper-cli -m "$MODEL_PATH" -l "$LANG_MODE" -np \
+      "${WHISPER_OPTS[@]}" \
       -osrt -of "$tmp/asr" -f "$tmp/audio.wav" 2>"$tmp/whisper.log"; then
       echo "语音识别失败："
       tail -20 "$tmp/whisper.log"

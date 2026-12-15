@@ -19,6 +19,8 @@ import urllib.request
 BACKEND = os.environ.get("TRANSLATE_BACKEND", "ollama").strip().lower()
 BATCH = int(os.environ.get("SUB_BATCH", "30"))
 RETRY_MAX = int(os.environ.get("LLM_RETRY", "4"))  # 含首次请求的总尝试次数
+# 连续相同字幕达到此次数时视为 Whisper 重复幻觉，只保留第一条；设为 0 关闭
+DEDUPE_MIN = int(os.environ.get("SUB_DEDUPE_MIN", "4"))
 
 # Ollama
 OLLAMA_API = os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434").rstrip("/")
@@ -47,6 +49,33 @@ def parse_srt(path):
         if text:
             items.append((idx, timing, text))
     return items
+
+
+def collapse_repeats(items, min_run):
+    """把连续重复 >= min_run 次的相同字幕合并为 1 条，并重新编号。
+
+    返回 (新条目列表, 被合并记录列表)。这是 VAD 之外的第二道防线：
+    Whisper 在音乐/噪声片段上偶尔会循环输出同一句（如频道订阅提示）。
+    """
+    if min_run <= 1:
+        return [(str(n), timing, text) for n, (_, timing, text) in enumerate(items, 1)], []
+    out = []
+    merged = []
+    i = 0
+    while i < len(items):
+        norm = items[i][2].strip()
+        j = i
+        while j + 1 < len(items) and items[j + 1][2].strip() == norm:
+            j += 1
+        run = j - i + 1
+        if run >= min_run:
+            out.append((items[i][1], items[i][2]))
+            merged.append((items[i][1], norm, run))
+        else:
+            out.extend((timing, text) for _, timing, text in items[i:j + 1])
+        i = j + 1
+    cleaned = [(str(n), timing, text) for n, (timing, text) in enumerate(out, 1)]
+    return cleaned, merged
 
 
 def build_prompt(batch, context):
@@ -250,6 +279,12 @@ def translate(src_path, dst_path):
     if not items:
         print("输入 SRT 没有可翻译的字幕块", file=sys.stderr)
         sys.exit(1)
+
+    items, merged = collapse_repeats(items, DEDUPE_MIN)
+    for timing, text, run in merged:
+        preview = text if len(text) <= 28 else text[:28] + "…"
+        print(f"已合并疑似重复识别：{timing} 连续 {run} 条「{preview}」保留 1 条",
+              file=sys.stderr, flush=True)
 
     backend_name = "OpenAI 兼容 API" if BACKEND == "openai" else "Ollama"
     model_name = LLM_MODEL if BACKEND == "openai" else OLLAMA_MODEL
