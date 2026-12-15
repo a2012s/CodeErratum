@@ -9,9 +9,9 @@ export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 export PYTHONUNBUFFERED=1
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-MODEL_PATH="${SUB_MODEL:-$HOME/.cache/whisper/ggml-large-v3-turbo.bin}"
-MODEL_URL="${SUB_MODEL_URL:-https://hf-mirror.com/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo.bin}"
-MODEL_URL_FALLBACK="https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo.bin"
+MODEL_PATH="${SUB_MODEL:-$HOME/.cache/whisper/ggml-large-v3.bin}"
+MODEL_URL="${SUB_MODEL_URL:-https://hf-mirror.com/ggerganov/whisper.cpp/resolve/main/ggml-large-v3.bin}"
+MODEL_URL_FALLBACK="https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3.bin"
 VAD_MODEL_PATH="${SUB_VAD_MODEL:-$HOME/.cache/whisper/ggml-silero-v5.1.2.bin}"
 VAD_MODEL_URL="${SUB_VAD_MODEL_URL:-https://hf-mirror.com/ggml-org/whisper-vad/resolve/main/ggml-silero-v5.1.2.bin}"
 VAD_MODEL_URL_FALLBACK="https://huggingface.co/ggml-org/whisper-vad/resolve/main/ggml-silero-v5.1.2.bin"
@@ -44,7 +44,7 @@ done
 
 if [ "$needs_asr" -eq 1 ]; then
   if [ ! -s "$MODEL_PATH" ]; then
-    echo "首次运行：下载 whisper 模型（约 1.6GB）..."
+    echo "首次运行：下载 whisper 高精度模型（约 3.1GB）..."
     mkdir -p "$(dirname "$MODEL_PATH")"
     if ! curl -L --fail --retry 3 --retry-delay 2 -o "$MODEL_PATH.part" "$MODEL_URL"; then
       echo "镜像下载失败，尝试 huggingface.co ..."
@@ -126,8 +126,9 @@ for input in "$@"; do
     echo "语音识别（语言: ${LANG_MODE}）..."
     # --vad：只识别有人声的片段；-mc 0：不携带上一段文本作为上下文；-sns：抑制非语音标记
     # 三者一起解决 Whisper 在无对白片段上反复输出「チャンネル登録をお願いいたします」等循环幻觉
+    # -vp 500 / -vo 0.5：给每段语音前后各留 0.5 秒并让相邻段重叠，减少 VAD 切断句子造成的误识别
     if whisper-cli --help 2>&1 | grep -q -- '--vad'; then
-      WHISPER_OPTS=(--vad -vm "$VAD_MODEL_PATH" -mc 0 -sns)
+      WHISPER_OPTS=(--vad -vm "$VAD_MODEL_PATH" -mc 0 -sns -vp 500 -vo 0.5)
     else
       echo "提示：当前 whisper-cli 不支持 VAD，已退回关闭上下文模式；建议 brew upgrade whisper-cpp"
       WHISPER_OPTS=(-mc 0 -sns)

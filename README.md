@@ -26,7 +26,11 @@
 
 根据整片实测，日语音频→中文字幕的端到端语义准确率约 **83–85%**。敬语、专有名词和时间轴建议人工抽查。
 
-**已处理的 Whisper 重复幻觉**：影片里出现长时间无对白或纯背景音乐时，Whisper 可能循环输出同一句字幕（实测出现过连续几百条「チャンネル登録をお願いいたします」）。现在识别阶段默认启用 **Silero VAD**（只识别有人声的片段）、`-mc 0`（不携带上文）与 `-sns`，翻译前还会把连续 4 条及以上完全相同的字幕合并为 1 条作为兜底（可用 `SUB_DEDUPE_MIN` 调整）。
+**识别精度与重复幻觉**：影片里出现长时间无对白或纯背景音乐时，Whisper 可能循环输出同一句字幕（实测出现过连续几百条「チャンネル登録をお願いいたします」）。默认使用完整版 `large-v3` 模型（比 `large-v3-turbo` 日语识别更准），配合 **Silero VAD**（只识别有人声的片段，前后各留 0.5 秒并重叠以减少断句）、`-mc 0`（不携带上文）与 `-sns`；翻译前还会把连续 4 条及以上完全相同的字幕合并为 1 条作为兜底（可用 `SUB_DEDUPE_MIN` 调整）。
+
+翻译提示词会把原文当作「可能有同音误识别、断句过碎」的 ASR 结果，要求模型结合上下文推测真实含义再翻；在线翻译后端建议使用非 flash 的较强模型，轻量模型在断句多、口语密集的片子上容易翻偏。
+
+另外，低码率 RMVB 的音频（如 64kbps RealAudio）本身信息损失大，个别词（如「志望動機」被听成「死亡動機」）靠模型无法完全避免，属于素材上限。
 
 macOS 系统自带字幕只支持英语语音生成英文字幕，也不支持把日/韩语音直接翻成中文字幕，所以本项目走本地模型链路。
 
@@ -37,7 +41,7 @@ macOS 系统自带字幕只支持英语语音生成英文字幕，也不支持�
 - Homebrew
 - ffmpeg
 - whisper.cpp（提供 `whisper-cli`，需支持 `--vad`，建议 1.9 及以上）
-- whisper 语音模型 `ggml-large-v3-turbo`（约 1.6GB）
+- whisper 语音模型 `ggml-large-v3`（约 3.1GB，高精度）
 - VAD 语音检测模型 `ggml-silero-v5.1.2`（约 0.9MB，用于跳过无对白片段、抑制循环幻觉）
 - 翻译后端二选一：
   - **本地**：Ollama + 翻译模型
@@ -62,15 +66,15 @@ ollama pull qwen3:14b
 
 # 下载 whisper 语音模型与 VAD 模型（国内建议用 hf-mirror）
 mkdir -p ~/.cache/whisper
-curl -L -o ~/.cache/whisper/ggml-large-v3-turbo.bin \
-  https://hf-mirror.com/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo.bin
+curl -L -o ~/.cache/whisper/ggml-large-v3.bin \
+  https://hf-mirror.com/ggerganov/whisper.cpp/resolve/main/ggml-large-v3.bin
 curl -L -o ~/.cache/whisper/ggml-silero-v5.1.2.bin \
   https://hf-mirror.com/ggml-org/whisper-vad/resolve/main/ggml-silero-v5.1.2.bin
 ```
 
 > 两个模型缺失时，命令行脚本首次运行也会自动下载；GUI 版把 `ggml-silero-v5.1.2.bin` 列为必需环境项。
 
-模型体积：`ggml-large-v3-turbo` 约 1.6GB，`qwen3:14b` 约 9GB。选在线 API 时不需要本地大模型，只需 1.6GB 语音模型。
+模型体积：`ggml-large-v3` 约 3.1GB，`qwen3:14b` 约 9GB。选在线 API 时不需要本地大模型，只需 3.1GB 语音模型。
 
 ## 配置在线大模型 API
 

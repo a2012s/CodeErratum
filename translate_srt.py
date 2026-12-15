@@ -82,18 +82,21 @@ def build_prompt(batch, context):
     src = json.dumps([{"id": i, "text": t} for i, _, t in batch], ensure_ascii=False)
     ctx = ""
     if context:
-        ctx = "参考上下文（已翻译的前几条，仅供理解，不要输出）：\n"
-        ctx += "\n".join(f"{i} => {t}" for i, t in context[-5:]) + "\n\n"
+        ctx = "参考上下文（已翻译的前几条，原文 => 译文，仅供理解，不要输出）：\n"
+        ctx += "\n".join(f"{i} {s} => {t}" for i, s, t in context[-10:]) + "\n\n"
     return f"""你是专业的日/韩语字幕翻译器。把下列字幕翻译成简体中文。
+
+重要背景：原文来自自动语音识别（ASR），可能存在同音字误识别、漏字、断句过碎等问题。请结合上下文和对话场景推测说话人的真实意思后再翻译，不要机械逐字直译；如果某条明显是上一句的残片，译文要自然衔接。人物称呼、专名在全片保持同一译法。
 
 严格规则：
 1. 只输出一个合法 JSON 对象，不要 Markdown，不要任何解释文字。
 2. JSON 的 key 是字幕编号字符串，value 是翻译后的中文字符串。
 3. 原文如果是多行，翻译后也保持同样行数，用 \\n 分隔。
 4. 保留 <i>、<b>、<font> 等标签原样，不要翻译标签内容。
-5. 口语化、简洁，符合中文字幕习惯；人名/专名用通行译法。
+5. 口语化、简洁，符合中文字幕习惯，符合人物语气和关系。
 6. 保留语气（敬语、粗口、犹豫），不要额外添加解释。
-7. 不要把“参考上下文”里的内容输出到结果中。
+7. 如实翻译原意，不要因为内容敏感而自行删改、弱化或换成委婉说法。
+8. 不要把“参考上下文”里的内容输出到结果中。
 
 {ctx}待翻译字幕（JSON 数组）：
 {src}
@@ -328,11 +331,11 @@ def translate(src_path, dst_path):
                 val = got.get(idx)
                 if isinstance(val, str) and val.strip():
                     translated[idx] = val.strip()
-                    context.append((idx, val.strip()))
+                    context.append((idx, text, val.strip()))
                     batch_pairs.append((idx, text, val.strip(), True))
                 else:
                     translated[idx] = text
-                    context.append((idx, text))
+                    context.append((idx, text, text))
                     batch_pairs.append((idx, text, text, False))
             # 每批落盘一次：中途停止/失败也能拿到已完成的部分
             write_output(dst_path, items, translated)

@@ -116,7 +116,7 @@ final class EnvironmentChecker: ObservableObject {
     var missingRequired: [EnvItem] { items.filter { !$0.ok && $0.required } }
     var hasMissingRequired: Bool { !missingRequired.isEmpty }
 
-    private let whisperModelName = "ggml-large-v3-turbo.bin"
+    private let whisperModelName = "ggml-large-v3.bin"
     private let vadModelName = "ggml-silero-v5.1.2.bin"
 
     func check(config: TranslationConfig) async {
@@ -172,9 +172,9 @@ final class EnvironmentChecker: ObservableObject {
         let modelURL = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent(".cache/whisper/\(whisperModelName)")
         let modelSize = (try? FileManager.default.attributesOfItem(atPath: modelURL.path)[.size] as? NSNumber)?.intValue ?? 0
-        let modelOK = modelSize > 100_000_000
+        let modelOK = modelSize > 2_500_000_000
         result.append(EnvItem(
-            id: "whisper-model", title: "语音模型 large-v3-turbo", ok: modelOK,
+            id: "whisper-model", title: "语音模型 large-v3（高精度）", ok: modelOK,
             detail: modelOK ? String(format: "%.2f GB", Double(modelSize) / 1_073_741_824) : "未下载或文件不完整",
             fix: "mkdir -p ~/.cache/whisper && curl -L -o ~/.cache/whisper/\(whisperModelName) https://hf-mirror.com/ggerganov/whisper.cpp/resolve/main/\(whisperModelName)",
             required: true))
@@ -244,7 +244,7 @@ final class EnvironmentChecker: ObservableObject {
         【请执行】
         1. 安装缺失的命令行工具（ffmpeg、whisper.cpp）。
         \(config.backend == .ollama ? "2. 启动 Ollama 服务并拉取模型 \(config.ollamaModel)。" : "2. 在线 API 模式无需安装 Ollama；请在 App「API 设置」中填写 Base URL、API Key 与模型名，并点「测试连接」验证。")
-        3. 下载 whisper large-v3-turbo 与 VAD 模型 silero-v5.1.2 到 ~/.cache/whisper/，优先使用 hf-mirror 源。
+        3. 下载 whisper large-v3（约 3.1GB）与 VAD 模型 silero-v5.1.2 到 ~/.cache/whisper/，优先使用 hf-mirror 源。
         4. 重新打开「字幕工坊」，确认环境检查面板全部为“就绪”。
         5. 如果发现 App 源码或内置脚本有兼容问题，直接修复并重新编译。
 
@@ -277,7 +277,7 @@ final class EnvironmentChecker: ObservableObject {
         }
         if items.first(where: { $0.id == "whisper-model" })?.ok == false {
             commands.append("mkdir -p ~/.cache/whisper")
-            commands.append("curl -L -o ~/.cache/whisper/ggml-large-v3-turbo.bin https://hf-mirror.com/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo.bin")
+            commands.append("curl -L -o ~/.cache/whisper/ggml-large-v3.bin https://hf-mirror.com/ggerganov/whisper.cpp/resolve/main/ggml-large-v3.bin")
         }
         if items.first(where: { $0.id == "vad-model" })?.ok == false {
             commands.append("mkdir -p ~/.cache/whisper")
