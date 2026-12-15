@@ -27,7 +27,9 @@
 
 根据整片实测，日语音频→中文字幕的端到端语义准确率约 **83–85%**。敬语、专有名词和时间轴建议人工抽查。
 
-**识别精度与重复幻觉**：影片里出现长时间无对白或纯背景音乐时，Whisper 可能循环输出同一句无意义字幕（实测曾连续输出数百条相同内容）。默认使用完整版 `large-v3` 模型（比 `large-v3-turbo` 日语识别更准），配合 **Silero VAD**（只识别有人声的片段，前后各留 0.5 秒并重叠以减少断句）、`-mc 0`（不携带上文）与 `-sns`；翻译前还会把连续 4 条及以上完全相同的字幕合并为 1 条作为兜底（可用 `SUB_DEDUPE_MIN` 调整）。
+**识别精度与重复幻觉**：影片里出现长时间无对白或纯背景音乐时，Whisper 可能循环输出同一句无意义字幕（实测曾连续输出数百条相同内容）。默认使用完整版 `large-v3` 模型（比 `large-v3-turbo` 日语识别更准），配合 **Silero VAD** 与 `-mc 0`（不携带上文）、`-sns`；翻译前还会把连续 4 条及以上完全相同的字幕合并为 1 条作为兜底（可用 `SUB_DEDUPE_MIN` 调整）。
+
+**时间轴修正（v1.3.1）**：`whisper-cli` 内置 `--vad` 直接处理整片时，长音频会漏检中后段对白，且 VAD 拼接音频后时间映射会在长静音处把下一句的开始时间错标到上一句结尾，出现单条字幕持续几分钟、与说话对不上的问题。现在改为：每 120 秒分块检测人声（`whisper-vad-speech-segments`）→ 合并全片说话区间 → 只拼接人声区间交给 `whisper-cli` 一次性识别 → 按人声区间把时间映射回原时间轴并限制每条字幕在对应区间内。
 
 翻译提示词会把原文当作「可能有同音误识别、断句过碎」的 ASR 结果，要求模型结合上下文推测真实含义再翻；在线翻译后端建议使用非 flash 的较强模型，轻量模型在断句多、口语密集的片子上容易翻偏。
 
@@ -41,7 +43,7 @@ macOS 系统自带字幕只支持英语语音生成英文字幕，也不支持�
 - Xcode Command Line Tools
 - Homebrew
 - ffmpeg
-- whisper.cpp（提供 `whisper-cli`，需支持 `--vad`，建议 1.9 及以上）
+- whisper.cpp（提供 `whisper-cli` 与 `whisper-vad-speech-segments`，需支持 `--vad`，建议 1.9 及以上）
 - whisper 语音模型 `ggml-large-v3`（约 3.1GB，高精度）
 - VAD 语音检测模型 `ggml-silero-v5.1.2`（约 0.9MB，用于跳过无对白片段、抑制循环幻觉）
 - 翻译后端二选一：
@@ -105,7 +107,7 @@ LLM_MODEL=deepseek-chat \
 
 [Gitee Releases](https://gitee.com/a2012swjj/subtitle-studio/releases) 提供编译好的 App：
 
-- 直接下载（v1.3.0）：[Gitee](https://gitee.com/a2012swjj/subtitle-studio/releases/download/v1.3.0/SubtitleStudio-1.3.0-macos-arm64.zip) · [GitHub](https://github.com/a2012s/subtitle-studio/releases/download/v1.3.0/SubtitleStudio-1.3.0-macos-arm64.zip)
+- 直接下载（v1.3.1）：[Gitee](https://gitee.com/a2012swjj/subtitle-studio/releases/download/v1.3.1/SubtitleStudio-1.3.1-macos-arm64.zip) · [GitHub](https://github.com/a2012s/subtitle-studio/releases/download/v1.3.1/SubtitleStudio-1.3.1-macos-arm64.zip)
 - 适用：**Apple Silicon（M 系列）+ macOS 14 及以上**
 - Intel Mac 请下载源码后用命令行脚本，GUI 版当前只编译 arm64
 
@@ -170,6 +172,7 @@ SUB_LANG=ja              # ja / ko / auto
 SUB_BATCH=30             # 每批翻译的字幕条数
 SUB_DEDUPE_MIN=4         # 连续重复>=N 条相同字幕合并为 1 条；0 关闭
 SUB_KEEP_ORIG=1          # 同时输出原语言 .srt；0 关闭
+SUB_ASR_ONLY=1           # 只识别并输出原语言 .srt，跳过翻译
 
 # 本地 Ollama 后端
 TRANSLATE_BACKEND=ollama
@@ -200,6 +203,7 @@ TRANSLATE_BACKEND=openai LLM_BASE_URL=https://api.openai.com/v1 \
 ├── Info.plist               # App 配置
 ├── AppIcon.icns             # 应用图标
 ├── auto_subtitle.command    # 一键流水线：抽音频 → 识别 → 保存原文 SRT → 翻译
+├── asr_precise.py           # 分块 VAD 去静音 + 原时间轴映射的语音识别模块
 ├── translate_srt.py         # SRT 翻译模块，支持 Ollama 与 OpenAI 兼容 API，含 --test 连接测试
 ├── build_app.sh             # 构建 .app
 ├── LICENSE                  # MIT

@@ -29,7 +29,7 @@ if [ "$#" -eq 0 ]; then
   exit 1
 fi
 
-for c in ffmpeg whisper-cli python3 curl; do
+for c in ffmpeg whisper-cli whisper-vad-speech-segments python3 curl; do
   command -v "$c" >/dev/null 2>&1 || { echo "缺少命令: $c"; exit 1; }
 done
 
@@ -123,19 +123,13 @@ for input in "$@"; do
     dur_sec="$(($(stat -f%z "$tmp/audio.wav") / 32000))"
     printf '音频时长: %02d:%02d:%02d\n' $((dur_sec / 3600)) $(((dur_sec % 3600) / 60)) $((dur_sec % 60))
 
-    echo "语音识别（语言: ${LANG_MODE}）..."
-    # --vad：只识别有人声的片段；-mc 0：不携带上一段文本作为上下文；-sns：抑制非语音标记
-    # 三者一起解决 Whisper 在无对白/纯音乐片段上反复输出同一句无意义字幕的循环幻觉
-    # -vp 500 / -vo 0.5：给每段语音前后各留 0.5 秒并让相邻段重叠，减少 VAD 切断句子造成的误识别
-    if whisper-cli --help 2>&1 | grep -q -- '--vad'; then
-      WHISPER_OPTS=(--vad -vm "$VAD_MODEL_PATH" -mc 0 -sns -vp 500 -vo 0.5)
-    else
-      echo "提示：当前 whisper-cli 不支持 VAD，已退回关闭上下文模式；建议 brew upgrade whisper-cpp"
-      WHISPER_OPTS=(-mc 0 -sns)
-    fi
-    if ! whisper-cli -m "$MODEL_PATH" -l "$LANG_MODE" -np \
-      "${WHISPER_OPTS[@]}" \
-      -osrt -of "$tmp/asr" -f "$tmp/audio.wav" 2>"$tmp/whisper.log"; then
+    echo "语音识别（语言: ${LANG_MODE}，分块 VAD + 原时间轴映射）..."
+    # 旧做法用 whisper-cli 内置 --vad 一次处理整片：长音频会漏检中后段对白，且 VAD
+    # 拼接后的时间映射会在长静音处把下一句开始时间错标到上一句结尾（单条跨几分钟）。
+    # 现改为 asr_precise.py：分块检测人声 -> 只拼接人声区间识别 -> 按区间映射回原时间轴。
+    # -mc 0 / -sns 仍用于抑制无对白片段的重复幻觉。
+    if ! python3 -u "$SCRIPT_DIR/asr_precise.py" "$tmp/audio.wav" "$tmp/asr.srt" \
+      "$MODEL_PATH" "$VAD_MODEL_PATH" "$LANG_MODE" 2>"$tmp/whisper.log"; then
       echo "语音识别失败："
       tail -20 "$tmp/whisper.log"
       echo "临时文件保留在 $tmp"
@@ -173,6 +167,13 @@ PY
       echo "原文字幕 → $orig_dst"
     fi
     KEEP_TMP="$tmp"
+    if [ "${SUB_ASR_ONLY:-0}" = "1" ]; then
+      echo "仅输出原语言字幕，跳过翻译。"
+      echo "完成 → $orig_dst"
+      rm -rf "$KEEP_TMP"
+      unset KEEP_TMP
+      continue
+    fi
   fi
 
   if [ "$TRANSLATE_BACKEND" = "openai" ]; then

@@ -133,6 +133,11 @@ final class EnvironmentChecker: ObservableObject {
             id: "whisper", title: "whisper-cli（语音识别）", ok: whisper != nil,
             detail: whisper ?? "未找到", fix: "brew install whisper-cpp", required: true))
 
+        let vadSeg = findBinary(["whisper-vad-speech-segments"])
+        result.append(EnvItem(
+            id: "vad-segments", title: "whisper-vad-speech-segments（分块人声分段）", ok: vadSeg != nil,
+            detail: vadSeg ?? "未找到", fix: "brew reinstall whisper-cpp", required: true))
+
         if config.backend == .ollama {
             let ollamaCLI = findBinary(["ollama"])
             result.append(EnvItem(
@@ -263,6 +268,9 @@ final class EnvironmentChecker: ObservableObject {
         }
         if items.first(where: { $0.id == "whisper" })?.ok == false {
             commands.append("brew install whisper-cpp")
+        }
+        if items.first(where: { $0.id == "vad-segments" })?.ok == false {
+            commands.append("brew reinstall whisper-cpp")
         }
         if config.backend == .ollama {
             if items.first(where: { $0.id == "ollama-cli" })?.ok == false {
