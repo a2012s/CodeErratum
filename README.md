@@ -89,7 +89,7 @@ LLM_MODEL=deepseek-chat \
 
 [Gitee Releases](https://gitee.com/a2012swjj/subtitle-studio/releases) 提供编译好的 App：
 
-- 直接下载：[SubtitleStudio-1.0.0-macos-arm64.zip](https://gitee.com/a2012swjj/subtitle-studio/releases/download/v1.0.0/SubtitleStudio-1.0.0-macos-arm64.zip)
+- 直接下载（v1.1.0）：[Gitee](https://gitee.com/a2012swjj/subtitle-studio/releases/download/v1.1.0/SubtitleStudio-1.1.0-macos-arm64.zip) · [GitHub](https://github.com/a2012s/subtitle-studio/releases/download/v1.1.0/SubtitleStudio-1.1.0-macos-arm64.zip)
 - 适用：**Apple Silicon（M 系列）+ macOS 14 及以上**
 - Intel Mac 请下载源码后用命令行脚本，GUI 版当前只编译 arm64
 
