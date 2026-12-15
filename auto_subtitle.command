@@ -1,0 +1,104 @@
+#!/bin/bash
+# 拖入视频（mp4/mkv/mov...）或已有 .srt → 输出同名 .zh.srt
+# 可调环境变量：SUB_LANG=ja|ko|auto（默认 auto），OLLAMA_MODEL=qwen3:14b，SUB_BATCH=30
+set -euo pipefail
+export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+MODEL_PATH="${SUB_MODEL:-$HOME/.cache/whisper/ggml-large-v3-turbo.bin}"
+MODEL_URL="${SUB_MODEL_URL:-https://hf-mirror.com/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo.bin}"
+MODEL_URL_FALLBACK="https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo.bin"
+LANG_MODE="${SUB_LANG:-auto}"
+MIN_MODEL_SIZE="${SUB_MIN_MODEL_SIZE:-100000000}"
+OLLAMA_HOST="${OLLAMA_HOST:-http://127.0.0.1:11434}"
+OLLAMA_MODEL="${OLLAMA_MODEL:-qwen3:14b}"
+export OLLAMA_HOST OLLAMA_MODEL
+
+if [ "$#" -eq 0 ]; then
+  echo "把视频文件或 .srt 字幕文件拖到本图标上即可。"
+  exit 1
+fi
+
+for c in ffmpeg whisper-cli python3 curl; do
+  command -v "$c" >/dev/null 2>&1 || { echo "缺少命令: $c"; exit 1; }
+done
+
+# 是否需要语音识别（只有拖入视频时才需要下载 whisper 模型）
+needs_asr=0
+for input in "$@"; do
+  case "${input##*.}" in
+    srt|SRT) ;;
+    *) needs_asr=1 ;;
+  esac
+done
+
+if [ "$needs_asr" -eq 1 ]; then
+  if [ ! -s "$MODEL_PATH" ]; then
+    echo "首次运行：下载 whisper 模型（约 1.6GB）..."
+    mkdir -p "$(dirname "$MODEL_PATH")"
+    if ! curl -L --fail --retry 3 --retry-delay 2 -o "$MODEL_PATH.part" "$MODEL_URL"; then
+      echo "镜像下载失败，尝试 huggingface.co ..."
+      curl -L --fail --retry 3 --retry-delay 2 -o "$MODEL_PATH.part" "$MODEL_URL_FALLBACK"
+    fi
+    mv "$MODEL_PATH.part" "$MODEL_PATH"
+  fi
+  MODEL_SIZE="$(stat -f%z "$MODEL_PATH" 2>/dev/null || echo 0)"
+  if [ "$MODEL_SIZE" -lt "$MIN_MODEL_SIZE" ]; then
+    echo "whisper 模型文件异常（$MODEL_SIZE bytes），请删除 $MODEL_PATH 后重试。"
+    exit 1
+  fi
+fi
+
+# Ollama 服务与模型
+if ! curl -sf -m 2 "$OLLAMA_HOST/api/tags" >/dev/null 2>&1; then
+  echo "启动 Ollama..."
+  open -a Ollama >/dev/null 2>&1 || true
+  for _ in {1..30}; do
+    curl -sf -m 1 "$OLLAMA_HOST/api/tags" >/dev/null 2>&1 && break
+    sleep 1
+  done
+fi
+if ! curl -sf -m 3 "$OLLAMA_HOST/api/tags" | grep -q "\"name\":\"$OLLAMA_MODEL\""; then
+  echo "拉取 Ollama 模型: $OLLAMA_MODEL"
+  ollama pull "$OLLAMA_MODEL"
+fi
+
+for input in "$@"; do
+  [ -f "$input" ] || { echo "跳过（不是文件）: $input"; continue; }
+  case "$input" in
+    *.*) ext="${input##*.}" ;;
+    *)   ext="" ;;
+  esac
+  ext_lc="$(printf '%s' "$ext" | tr '[:upper:]' '[:lower:]')"
+  base="${input%.*}"
+  dst="${base}.zh.srt"
+
+  echo "==== 处理: $input ===="
+
+  if [ "$ext_lc" = "srt" ]; then
+    src_srt="$input"
+    echo "检测到 SRT，跳过语音识别。"
+  else
+    tmp="$(mktemp -d /tmp/autosubs.XXXXXX)"
+    echo "抽取音频..."
+    ffmpeg -nostdin -hide_banner -loglevel error -stats -y -i "$input" \
+      -vn -ac 1 -ar 16000 -c:a pcm_s16le "$tmp/audio.wav"
+
+    echo "语音识别（语言: ${LANG_MODE}）..."
+    whisper-cli -m "$MODEL_PATH" -l "$LANG_MODE" \
+      -osrt -of "$tmp/asr" -f "$tmp/audio.wav"
+    src_srt="$tmp/asr.srt"
+    [ -s "$src_srt" ] || { echo "识别失败，临时文件保留在 $tmp"; exit 1; }
+    KEEP_TMP="$tmp"
+  fi
+
+  echo "翻译成中文（模型: ${OLLAMA_MODEL}）..."
+  python3 "$SCRIPT_DIR/translate_srt.py" "$src_srt" "$dst"
+
+  if [ -n "${KEEP_TMP:-}" ]; then
+    rm -rf "$KEEP_TMP"
+    unset KEEP_TMP
+  fi
+  echo "完成 → $dst"
+  echo "把该文件放在视频同目录、同名即可被 IINA 自动加载。"
+done
