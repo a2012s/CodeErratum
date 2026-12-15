@@ -2,3 +2,5 @@
 .build/
 *.app/
 .workbuddy/
+__pycache__/
+*.pyc
