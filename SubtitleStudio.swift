@@ -66,6 +66,21 @@ let llmPresets: [LLMProviderPreset] = [
     LLMProviderPreset(name: "硅基流动", baseURL: "https://api.siliconflow.cn/v1", model: "Qwen/Qwen2.5-7B-Instruct"),
 ]
 
+enum AsrBackend: String, CaseIterable, Identifiable {
+    case auto = "auto"
+    case qwen = "qwen"
+    case whisper = "whisper"
+
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .auto: return "自动（优先 Qwen3-ASR）"
+        case .qwen: return "Qwen3-ASR-1.7B"
+        case .whisper: return "Whisper large-v3"
+        }
+    }
+}
+
 enum JobStatus: String {
     case waiting = "等待"
     case extracting = "抽取音频"
@@ -118,6 +133,8 @@ final class EnvironmentChecker: ObservableObject {
 
     private let whisperModelName = "ggml-large-v3.bin"
     private let vadModelName = "ggml-silero-v5.1.2.bin"
+    private let qwenModelName = "Qwen3-ASR-1.7B-8bit"
+    private let qwenAlignerName = "Qwen3-ForcedAligner-0.6B"
 
     func check(config: TranslationConfig) async {
         isChecking = true
@@ -137,6 +154,31 @@ final class EnvironmentChecker: ObservableObject {
         result.append(EnvItem(
             id: "vad-segments", title: "whisper-vad-speech-segments（分块人声分段）", ok: vadSeg != nil,
             detail: vadSeg ?? "未找到", fix: "brew reinstall whisper-cpp", required: true))
+
+        let qwenPython = findQwenPython()
+        result.append(EnvItem(
+            id: "qwen-runtime",
+            title: "Qwen3-ASR 识别运行时（日语/韩语更强，推荐）",
+            ok: qwenPython != nil,
+            detail: qwenPython ?? "未安装（自动回退 Whisper large-v3）",
+            fix: "uv tool install \"mlx-qwen3-asr[aligner]\"（或 pip3 install \"mlx-qwen3-asr[aligner]\"）",
+            required: false))
+
+        let fmHome = FileManager.default.homeDirectoryForCurrentUser
+        let qwenMain = fmHome.appendingPathComponent(".cache/qwen3-asr/\(qwenModelName)/model.safetensors")
+        let qwenAlign = fmHome.appendingPathComponent(".cache/qwen3-asr/\(qwenAlignerName)/model.safetensors")
+        let qwenMainSize = (try? FileManager.default.attributesOfItem(atPath: qwenMain.path)[.size] as? NSNumber)?.intValue ?? 0
+        let qwenAlignSize = (try? FileManager.default.attributesOfItem(atPath: qwenAlign.path)[.size] as? NSNumber)?.intValue ?? 0
+        let qwenModelOK = qwenMainSize > 1_000_000_000 && qwenAlignSize > 1_000_000_000
+        result.append(EnvItem(
+            id: "qwen-model",
+            title: "Qwen3-ASR-1.7B 模型 + 强制对齐模型（约 4.3GB）",
+            ok: qwenModelOK,
+            detail: qwenModelOK
+                ? String(format: "已下载 %.2f GB", Double(qwenMainSize + qwenAlignSize) / 1_073_741_824)
+                : "未下载（首次识别时自动从 ModelScope 下载，无需手动操作）",
+            fix: "开始识别时会自动下载；也可执行 python3 asr_qwen.py --download",
+            required: false))
 
         if config.backend == .ollama {
             let ollamaCLI = findBinary(["ollama"])
@@ -249,7 +291,7 @@ final class EnvironmentChecker: ObservableObject {
         【请执行】
         1. 安装缺失的命令行工具（ffmpeg、whisper.cpp）。
         \(config.backend == .ollama ? "2. 启动 Ollama 服务并拉取模型 \(config.ollamaModel)。" : "2. 在线 API 模式无需安装 Ollama；请在 App「API 设置」中填写 Base URL、API Key 与模型名，并点「测试连接」验证。")
-        3. 下载 whisper large-v3（约 3.1GB）与 VAD 模型 silero-v5.1.2 到 ~/.cache/whisper/，优先使用 hf-mirror 源。
+        3. 下载 VAD 模型 silero-v5.1.2（约 0.9MB）到 ~/.cache/whisper/；Whisper 模式下还需 whisper large-v3（约 3.1GB）。推荐安装 Qwen3-ASR：`uv tool install "mlx-qwen3-asr[aligner]"`，首次识别会自动从 ModelScope 下载 Qwen3-ASR-1.7B 与 Qwen3-ForcedAligner-0.6B（约 4.3GB）到 ~/.cache/qwen3-asr/。
         4. 重新打开「字幕工坊」，确认环境检查面板全部为“就绪”。
         5. 如果发现 App 源码或内置脚本有兼容问题，直接修复并重新编译。
 
@@ -271,6 +313,10 @@ final class EnvironmentChecker: ObservableObject {
         }
         if items.first(where: { $0.id == "vad-segments" })?.ok == false {
             commands.append("brew reinstall whisper-cpp")
+        }
+        if items.first(where: { $0.id == "qwen-runtime" })?.ok == false {
+            commands.append("# Qwen3-ASR 日语/韩语识别（推荐；模型首次识别自动下载）")
+            commands.append("uv tool install \"mlx-qwen3-asr[aligner]\" || pip3 install \"mlx-qwen3-asr[aligner]\"")
         }
         if config.backend == .ollama {
             if items.first(where: { $0.id == "ollama-cli" })?.ok == false {
@@ -315,6 +361,20 @@ final class EnvironmentChecker: ObservableObject {
         } catch {
             return (false, "未连接：\(error.localizedDescription)", [])
         }
+    }
+
+    private func findQwenPython() -> String? {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let candidates = [
+            home + "/.local/share/uv/tools/mlx-qwen3-asr/bin/python",
+            "/opt/homebrew/bin/python3",
+            "/usr/local/bin/python3"
+        ]
+        for path in candidates where FileManager.default.isExecutableFile(atPath: path) {
+            let out = shell("\"\(path)\" -c 'import mlx_qwen3_asr' >/dev/null 2>&1 && echo OK")
+            if out == "OK" { return path }
+        }
+        return nil
     }
 
     private func findBinary(_ names: [String]) -> String? {
@@ -424,6 +484,9 @@ final class SubtitleRunner: ObservableObject {
     @Published var backend: TranslateBackend = .ollama {
         didSet { UserDefaults.standard.set(backend.rawValue, forKey: "translateBackend") }
     }
+    @Published var asrBackend: AsrBackend = .auto {
+        didSet { UserDefaults.standard.set(asrBackend.rawValue, forKey: "asrBackend") }
+    }
     @Published var apiBaseURL: String = "" {
         didSet { UserDefaults.standard.set(apiBaseURL, forKey: "llmBaseURL") }
     }
@@ -452,6 +515,8 @@ final class SubtitleRunner: ObservableObject {
         let d = UserDefaults.standard
         if let raw = d.string(forKey: "translateBackend"),
            let saved = TranslateBackend(rawValue: raw) { backend = saved }
+        if let rawAsr = d.string(forKey: "asrBackend"),
+           let savedAsr = AsrBackend(rawValue: rawAsr) { asrBackend = savedAsr }
         if let saved = d.string(forKey: "ollamaModel"), !saved.isEmpty { model = saved }
         apiBaseURL = d.string(forKey: "llmBaseURL") ?? ""
         apiKey = d.string(forKey: "llmAPIKey") ?? ""
@@ -498,6 +563,7 @@ final class SubtitleRunner: ObservableObject {
         proc.arguments = [script.path] + pending.map { $0.url.path }
         var env = ProcessInfo.processInfo.environment
         env["SUB_LANG"] = language.rawValue
+        env["ASR_BACKEND"] = asrBackend.rawValue
         env["TRANSLATE_BACKEND"] = backend.rawValue
         env["OLLAMA_MODEL"] = model
         env["LLM_BASE_URL"] = config.cleanBaseURL
@@ -840,7 +906,7 @@ struct ContentView: View {
                 Text(checker.isChecking ? "正在检查运行环境…" : (missing.isEmpty ? "环境就绪" : "缺少 \(missing.count) 项必需环境"))
                     .font(.subheadline.bold())
                 Text(missing.isEmpty
-                     ? (runner.backend == .online ? "ffmpeg / whisper / API 配置均可用" : "ffmpeg / whisper / Ollama / 模型均可用")
+                     ? (runner.backend == .online ? "ffmpeg / 语音识别 / API 配置均可用" : "ffmpeg / 语音识别 / Ollama / 模型均可用")
                      : missing.map { $0.title }.joined(separator: "、"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -1157,6 +1223,17 @@ struct ContentView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
+
+            HStack(spacing: 10) {
+                Text("语音识别引擎").font(.callout)
+                Picker("", selection: $runner.asrBackend) {
+                    ForEach(AsrBackend.allCases) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 380)
+                Spacer()
+            }
 
             List(checker.items) { item in
                 HStack(alignment: .top, spacing: 10) {

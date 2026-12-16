@@ -1,8 +1,8 @@
 # 字幕工坊 Subtitle Studio
 
-一个 macOS 原生 GUI 工具：把**没有中文字幕的日语/韩语影视**自动转成中文字幕。语音识别在本机完成；翻译可选本地 Ollama 或在线大模型 API。选择本地后端时视频与字幕不会离开本机；选择在线后端时字幕文本会发送给对应服务商。
+一个 macOS 原生 GUI 工具：把**没有中文字幕的日语/韩语影视**自动转成中文字幕。语音识别在本机完成（Qwen3-ASR / Whisper 双引擎）；翻译可选本地 Ollama 或在线大模型 API。选择本地后端时视频与字幕不会离开本机；选择在线后端时字幕文本会发送给对应服务商。
 
-核心链路：`ffmpeg` 抽音频 → `whisper.cpp` 语音识别 → 保存原语言 `.srt` → 翻译（本地 Ollama / 在线 OpenAI 兼容 API）→ 输出与视频同名的 `.zh.srt`。
+核心链路：`ffmpeg` 抽音频 → 本地语音识别（`Qwen3-ASR-1.7B` 或 `whisper.cpp`）→ 保存原语言 `.srt` → 翻译（本地 Ollama / 在线 OpenAI 兼容 API）→ 输出与视频同名的 `.zh.srt`。
 
 仓库镜像：[Gitee](https://gitee.com/a2012swjj/subtitle-studio) · [GitHub](https://github.com/a2012s/subtitle-studio)（两边同步，内容一致）
 
@@ -10,6 +10,7 @@
 
 - 拖入视频或已有 `.srt`，支持一次拖多个文件
 - 自动生成中文字幕，保留字幕编号与时间轴
+- **本地语音识别双引擎**：默认优先 **Qwen3-ASR-1.7B**（阿里通义开源，Apache-2.0，非 Whisper 架构，经 Apple Silicon MLX 本地推理，日语/韩语口语与同音词更稳）；未安装其运行环境时自动回退 **Whisper large-v3**。可在「环境检查」面板切换，命令行用 `ASR_BACKEND=auto|qwen|whisper`
 - 识别完成后先保存一份原语言字幕（如 `电影名.ja.srt` / `电影名.ko.srt`），再输出中文 `电影名.zh.srt`；可用 `SUB_KEEP_ORIG=0` 关闭
 - 语言可选：自动识别 / 日语 / 韩语
 - **翻译后端可选**：本地 Ollama（`qwen3:14b` / `qwen3.5:9b`）或在线 OpenAI 兼容 API
@@ -26,6 +27,12 @@
 ## 效果边界
 
 根据整片实测，日语音频→中文字幕的端到端语义准确率约 **83–85%**。敬语、专有名词和时间轴建议人工抽查。
+
+**Qwen3-ASR 本地模型（v1.4.0）**：除 Whisper 外新增 Qwen3-ASR-1.7B + Qwen3-ForcedAligner-0.6B，全程本机推理。实测对比：
+
+- 同一批素材上两者**各有胜负，不是全面碾压**：Qwen3-ASR 在部分口语、同音词和拟声表达上比 Whisper large-v3 更贴近原意，Whisper 在另一些词上又更准；两者都会出现听错、把词写成同音字的情况，低码率音源上差异属于错误分布不同。
+- 整片（2 小时 16 分，低码率影视音源）：Qwen3-ASR 分 530 块识别，纯识别约 **5 分钟**（M4，本机实测，Whisper large-v3 约 13 分钟）；输出合入短语气词后 929 条字幕，最长单条 **5.9 秒**、无跨分钟（Whisper 版 863 条、最长 28.5 秒）。
+- Qwen3-ASR 需要额外下载约 4.3GB 模型（`~/.cache/qwen3-asr/`）；不装也能继续用 Whisper。
 
 **识别精度与重复幻觉**：影片里出现长时间无对白或纯背景音乐时，Whisper 可能循环输出同一句无意义字幕（实测曾连续输出数百条相同内容）。默认使用完整版 `large-v3` 模型（比 `large-v3-turbo` 日语识别更准），配合 **Silero VAD** 与 `-mc 0`（不携带上文）、`-sns`；翻译前还会把连续 4 条及以上完全相同的字幕合并为 1 条作为兜底（可用 `SUB_DEDUPE_MIN` 调整）。
 
@@ -44,8 +51,11 @@ macOS 系统自带字幕只支持英语语音生成英文字幕，也不支持�
 - Homebrew
 - ffmpeg
 - whisper.cpp（提供 `whisper-cli` 与 `whisper-vad-speech-segments`，需支持 `--vad`，建议 1.9 及以上）
-- whisper 语音模型 `ggml-large-v3`（约 3.1GB，高精度）
+- whisper 语音模型 `ggml-large-v3`（约 3.1GB，高精度；使用 Qwen3-ASR 时可暂不下载）
 - VAD 语音检测模型 `ggml-silero-v5.1.2`（约 0.9MB，用于跳过无对白片段、抑制循环幻觉）
+- **推荐可选**：Qwen3-ASR 本地识别（Python 3.10+ / Apple Silicon）
+  - `mlx-qwen3-asr[aligner]`（含日语/韩语分词对齐依赖）
+  - 模型 `Qwen3-ASR-1.7B-8bit`（约 2.5GB）与 `Qwen3-ForcedAligner-0.6B`（约 1.8GB），首次识别自动从 ModelScope 下载到 `~/.cache/qwen3-asr/`
 - 翻译后端二选一：
   - **本地**：Ollama + 翻译模型
   - **在线**：任意 OpenAI 兼容 `/chat/completions` 接口 + API Key（无需 Ollama）
@@ -63,6 +73,9 @@ xcode-select --install
 brew install ffmpeg whisper-cpp
 brew install --cask ollama
 
+# 推荐：安装 Qwen3-ASR 本地识别运行时（日语/韩语更准；需 Python 3.10+）
+uv tool install "mlx-qwen3-asr[aligner]"    # 没有 uv 可用：pip3 install "mlx-qwen3-asr[aligner]"
+
 # 本地翻译后端：启动 Ollama 并拉取翻译模型（选在线 API 可跳过这几行）
 open -a Ollama
 ollama pull qwen3:14b
@@ -77,7 +90,9 @@ curl -L -o ~/.cache/whisper/ggml-silero-v5.1.2.bin \
 
 > 两个模型缺失时，命令行脚本首次运行也会自动下载；GUI 版把 `ggml-silero-v5.1.2.bin` 列为必需环境项。
 
-模型体积：`ggml-large-v3` 约 3.1GB，`qwen3:14b` 约 9GB。选在线 API 时不需要本地大模型，只需 3.1GB 语音模型。
+> Qwen3-ASR 的模型无需手动下载：首次识别时会自动从 ModelScope 拉取到 `~/.cache/qwen3-asr/Qwen3-ASR-1.7B-8bit/` 与 `~/.cache/qwen3-asr/Qwen3-ForcedAligner-0.6B/`；也可手动执行 `python3 asr_qwen.py --download` 预先下载（约 4.3GB）。
+
+模型体积：`ggml-large-v3` 约 3.1GB，`Qwen3-ASR-1.7B` 约 2.5GB + 对齐模型 1.8GB，`qwen3:14b` 约 9GB。选在线 API 时不需要本地翻译大模型；装了 Qwen3-ASR 时甚至不需要 Whisper 语音模型。
 
 ## 配置在线大模型 API
 
@@ -107,7 +122,7 @@ LLM_MODEL=deepseek-chat \
 
 [Gitee Releases](https://gitee.com/a2012swjj/subtitle-studio/releases) 提供编译好的 App：
 
-- 直接下载（v1.3.1）：[Gitee](https://gitee.com/a2012swjj/subtitle-studio/releases/download/v1.3.1/SubtitleStudio-1.3.1-macos-arm64.zip) · [GitHub](https://github.com/a2012s/subtitle-studio/releases/download/v1.3.1/SubtitleStudio-1.3.1-macos-arm64.zip)
+- 直接下载（v1.4.0）：[Gitee](https://gitee.com/a2012swjj/subtitle-studio/releases/download/v1.4.0/SubtitleStudio-1.4.0-macos-arm64.zip) · [GitHub](https://github.com/a2012s/subtitle-studio/releases/download/v1.4.0/SubtitleStudio-1.4.0-macos-arm64.zip)
 - 适用：**Apple Silicon（M 系列）+ macOS 14 及以上**
 - Intel Mac 请下载源码后用命令行脚本，GUI 版当前只编译 arm64
 
@@ -125,7 +140,7 @@ LLM_MODEL=deepseek-chat \
 >
 > 想彻底去掉这个提示，需要加入 Apple Developer Program（年费）并用 Developer ID 签名 + 公证。
 
-下载后仍需按上面的「安装依赖」准备好 ffmpeg、whisper-cli；翻译后端可选本地 Ollama 或在线 API。App 启动时会自检并提示缺什么。
+下载后仍需按上面的「安装依赖」准备好 ffmpeg、whisper-cli；推荐再装 `mlx-qwen3-asr[aligner]` 启用 Qwen3-ASR 本地识别（模型首次识别自动下载）。翻译后端可选本地 Ollama 或在线 API。App 启动时会自检并提示缺什么。
 
 ## 从源码构建 App
 
@@ -141,7 +156,7 @@ open "字幕工坊.app"
 ## 使用
 
 1. 打开「字幕工坊」
-2. 等待顶部环境检查显示“环境就绪”
+2. 等待顶部环境检查显示“环境就绪”（点「环境检查」可在详情面板底部切换语音识别引擎：自动优先 Qwen3-ASR / 仅 Qwen3-ASR / 仅 Whisper）
 3. 把视频文件拖进窗口，或点击“选择文件”
 4. 运行日志区会实时滚动：语音识别阶段显示带时间轴的原文片段；翻译阶段按批显示对照结果：
 
@@ -169,6 +184,11 @@ open "字幕工坊.app"
 
 ```bash
 SUB_LANG=ja              # ja / ko / auto
+ASR_BACKEND=auto         # auto（装了 Qwen3-ASR 就用）/ qwen / whisper
+QWEN_ASR_MODEL=~/.cache/qwen3-asr/Qwen3-ASR-1.7B-8bit
+QWEN_ASR_ALIGNER=~/.cache/qwen3-asr/Qwen3-ForcedAligner-0.6B
+QWEN_ASR_CHUNK=25        # Qwen3-ASR 每块最长秒数
+QWEN_ASR_PY=             # 指定装有 mlx_qwen3_asr 的 Python（默认自动探测）
 SUB_BATCH=30             # 每批翻译的字幕条数
 SUB_DEDUPE_MIN=4         # 连续重复>=N 条相同字幕合并为 1 条；0 关闭
 SUB_KEEP_ORIG=1          # 同时输出原语言 .srt；0 关闭
@@ -203,7 +223,8 @@ TRANSLATE_BACKEND=openai LLM_BASE_URL=https://api.openai.com/v1 \
 ├── Info.plist               # App 配置
 ├── AppIcon.icns             # 应用图标
 ├── auto_subtitle.command    # 一键流水线：抽音频 → 识别 → 保存原文 SRT → 翻译
-├── asr_precise.py           # 分块 VAD 去静音 + 原时间轴映射的语音识别模块
+├── asr_qwen.py              # Qwen3-ASR-1.7B 本地识别：VAD 分段 + MLX 推理 + 强制对齐 + 原时间轴映射
+├── asr_precise.py           # Whisper 识别模块：分块 VAD 去静音 + 原时间轴映射
 ├── translate_srt.py         # SRT 翻译模块，支持 Ollama 与 OpenAI 兼容 API，含 --test 连接测试
 ├── build_app.sh             # 构建 .app
 ├── LICENSE                  # MIT

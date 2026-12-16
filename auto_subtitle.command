@@ -15,6 +15,11 @@ MODEL_URL_FALLBACK="https://huggingface.co/ggerganov/whisper.cpp/resolve/main/gg
 VAD_MODEL_PATH="${SUB_VAD_MODEL:-$HOME/.cache/whisper/ggml-silero-v5.1.2.bin}"
 VAD_MODEL_URL="${SUB_VAD_MODEL_URL:-https://hf-mirror.com/ggml-org/whisper-vad/resolve/main/ggml-silero-v5.1.2.bin}"
 VAD_MODEL_URL_FALLBACK="https://huggingface.co/ggml-org/whisper-vad/resolve/main/ggml-silero-v5.1.2.bin"
+# 语音识别后端：auto（默认，有 Qwen3-ASR 时优先用）| qwen | whisper
+ASR_BACKEND="${ASR_BACKEND:-auto}"
+QWEN_ASR_MODEL="${QWEN_ASR_MODEL:-$HOME/.cache/qwen3-asr/Qwen3-ASR-1.7B-8bit}"
+QWEN_ASR_ALIGNER="${QWEN_ASR_ALIGNER:-$HOME/.cache/qwen3-asr/Qwen3-ForcedAligner-0.6B}"
+QWEN_ASR_PY="${QWEN_ASR_PY:-}"
 LANG_MODE="${SUB_LANG:-auto}"
 MIN_MODEL_SIZE="${SUB_MIN_MODEL_SIZE:-100000000}"
 VAD_MIN_SIZE="${SUB_VAD_MIN_SIZE:-500000}"
@@ -29,11 +34,31 @@ if [ "$#" -eq 0 ]; then
   exit 1
 fi
 
-for c in ffmpeg whisper-cli whisper-vad-speech-segments python3 curl; do
+# 找到装有 mlx_qwen3_asr 的 Python（uv tool 安装的隔离环境）
+find_qwen_python() {
+  local cand shebang
+  for cand in "$QWEN_ASR_PY" "$HOME/.local/share/uv/tools/mlx-qwen3-asr/bin/python" "$(command -v mlx-qwen3-asr 2>/dev/null || true)"; do
+    [ -n "$cand" ] || continue
+    if [ -f "$cand" ] && [ -x "$cand" ]; then
+      shebang="$(head -1 "$cand" 2>/dev/null || true)"
+      case "$shebang" in
+        '#!'*) shebang="${shebang#'#!'}"; cand="${shebang%% *}" ;;
+      esac
+    fi
+    [ -x "$cand" ] && [ ! -d "$cand" ] || continue
+    if "$cand" -c 'import mlx_qwen3_asr' >/dev/null 2>&1; then
+      printf '%s\n' "$cand"
+      return 0
+    fi
+  done
+  return 1
+}
+
+for c in ffmpeg python3 curl whisper-vad-speech-segments; do
   command -v "$c" >/dev/null 2>&1 || { echo "缺少命令: $c"; exit 1; }
 done
 
-# 是否需要语音识别（只有拖入视频时才需要下载 whisper 模型）
+# 是否需要语音识别（只有拖入视频时才需要下载语音模型）
 needs_asr=0
 for input in "$@"; do
   case "${input##*.}" in
@@ -42,23 +67,33 @@ for input in "$@"; do
   esac
 done
 
+USE_QWEN=0
+QWEN_PY="$(find_qwen_python || true)"
 if [ "$needs_asr" -eq 1 ]; then
-  if [ ! -s "$MODEL_PATH" ]; then
-    echo "首次运行：下载 whisper 高精度模型（约 3.1GB）..."
-    mkdir -p "$(dirname "$MODEL_PATH")"
-    if ! curl -L --fail --retry 3 --retry-delay 2 -o "$MODEL_PATH.part" "$MODEL_URL"; then
-      echo "镜像下载失败，尝试 huggingface.co ..."
-      curl -L --fail --retry 3 --retry-delay 2 -o "$MODEL_PATH.part" "$MODEL_URL_FALLBACK"
-    fi
-    mv "$MODEL_PATH.part" "$MODEL_PATH"
-  fi
-  MODEL_SIZE="$(stat -f%z "$MODEL_PATH" 2>/dev/null || echo 0)"
-  if [ "$MODEL_SIZE" -lt "$MIN_MODEL_SIZE" ]; then
-    echo "whisper 模型文件异常（$MODEL_SIZE bytes），请删除 $MODEL_PATH 后重试。"
-    exit 1
-  fi
+  case "$ASR_BACKEND" in
+    qwen)
+      if [ -z "$QWEN_PY" ]; then
+        echo "缺少 Qwen3-ASR 运行环境（mlx-qwen3-asr）。请执行：uv tool install \"mlx-qwen3-asr[aligner]\""
+        echo "（或改用 Whisper：ASR_BACKEND=whisper）"
+        exit 1
+      fi
+      USE_QWEN=1 ;;
+    whisper)
+      USE_QWEN=0 ;;
+    auto|*)
+      # 默认：本机装了 Qwen3-ASR 就用它识别日语/韩语（准确率更高），否则回退 Whisper
+      if [ -n "$QWEN_PY" ]; then
+        USE_QWEN=1
+      fi ;;
+  esac
+fi
 
-  # VAD（Silero）用于跳过无对白/纯音乐片段，避免 Whisper 在静音或背景音乐上循环幻觉
+if [ "$needs_asr" -eq 1 ] && [ "$USE_QWEN" -eq 0 ]; then
+  command -v whisper-cli >/dev/null 2>&1 || { echo "缺少命令: whisper-cli（brew install whisper-cpp）"; exit 1; }
+fi
+
+if [ "$needs_asr" -eq 1 ]; then
+  # VAD（Silero）用于跳过无对白/纯音乐片段，避免识别模型在静音或背景音乐上产生幻觉
   if [ ! -s "$VAD_MODEL_PATH" ]; then
     echo "首次运行：下载 VAD 语音检测模型（约 0.9MB）..."
     mkdir -p "$(dirname "$VAD_MODEL_PATH")"
@@ -72,6 +107,25 @@ if [ "$needs_asr" -eq 1 ]; then
   if [ "$VAD_SIZE" -lt "$VAD_MIN_SIZE" ]; then
     echo "VAD 模型文件异常（$VAD_SIZE bytes），请删除 $VAD_MODEL_PATH 后重试。"
     exit 1
+  fi
+
+  if [ "$USE_QWEN" -eq 1 ]; then
+    echo "语音识别引擎：Qwen3-ASR-1.7B（Apple Silicon 本地 MLX 模型）"
+  else
+    if [ ! -s "$MODEL_PATH" ]; then
+      echo "首次运行：下载 whisper 高精度模型（约 3.1GB）..."
+      mkdir -p "$(dirname "$MODEL_PATH")"
+      if ! curl -L --fail --retry 3 --retry-delay 2 -o "$MODEL_PATH.part" "$MODEL_URL"; then
+        echo "镜像下载失败，尝试 huggingface.co ..."
+        curl -L --fail --retry 3 --retry-delay 2 -o "$MODEL_PATH.part" "$MODEL_URL_FALLBACK"
+      fi
+      mv "$MODEL_PATH.part" "$MODEL_PATH"
+    fi
+    MODEL_SIZE="$(stat -f%z "$MODEL_PATH" 2>/dev/null || echo 0)"
+    if [ "$MODEL_SIZE" -lt "$MIN_MODEL_SIZE" ]; then
+      echo "whisper 模型文件异常（$MODEL_SIZE bytes），请删除 $MODEL_PATH 后重试。"
+      exit 1
+    fi
   fi
 fi
 
@@ -123,17 +177,31 @@ for input in "$@"; do
     dur_sec="$(($(stat -f%z "$tmp/audio.wav") / 32000))"
     printf '音频时长: %02d:%02d:%02d\n' $((dur_sec / 3600)) $(((dur_sec % 3600) / 60)) $((dur_sec % 60))
 
-    echo "语音识别（语言: ${LANG_MODE}，分块 VAD + 原时间轴映射）..."
-    # 旧做法用 whisper-cli 内置 --vad 一次处理整片：长音频会漏检中后段对白，且 VAD
-    # 拼接后的时间映射会在长静音处把下一句开始时间错标到上一句结尾（单条跨几分钟）。
-    # 现改为 asr_precise.py：分块检测人声 -> 只拼接人声区间识别 -> 按区间映射回原时间轴。
-    # -mc 0 / -sns 仍用于抑制无对白片段的重复幻觉。
-    if ! python3 -u "$SCRIPT_DIR/asr_precise.py" "$tmp/audio.wav" "$tmp/asr.srt" \
-      "$MODEL_PATH" "$VAD_MODEL_PATH" "$LANG_MODE" 2>"$tmp/whisper.log"; then
-      echo "语音识别失败："
-      tail -20 "$tmp/whisper.log"
-      echo "临时文件保留在 $tmp"
-      exit 1
+    if [ "$USE_QWEN" -eq 1 ]; then
+      echo "语音识别（语言: ${LANG_MODE}，Qwen3-ASR-1.7B + VAD 分块 + 原时间轴映射）..."
+      # Qwen3-ASR：非 Whisper 架构的日语/韩语强模型；仍用 Silero VAD 过滤无对白片段，
+      # 每块 <=25 秒，逐块识别后用 Qwen3-ForcedAligner 对齐并映射回原时间轴。
+      # 进度行格式与 whisper-cli 相同（[时间 --> 时间] 文本），界面可直接显示。
+      if ! "$QWEN_PY" -u "$SCRIPT_DIR/asr_qwen.py" "$tmp/audio.wav" "$tmp/asr.srt" \
+        "$LANG_MODE" "$QWEN_ASR_MODEL" "$QWEN_ASR_ALIGNER" "$VAD_MODEL_PATH" 2>"$tmp/whisper.log"; then
+        echo "语音识别失败："
+        tail -20 "$tmp/whisper.log"
+        echo "临时文件保留在 $tmp"
+        exit 1
+      fi
+    else
+      echo "语音识别（语言: ${LANG_MODE}，Whisper large-v3 + 分块 VAD + 原时间轴映射）..."
+      # 旧做法用 whisper-cli 内置 --vad 一次处理整片：长音频会漏检中后段对白，且 VAD
+      # 拼接后的时间映射会在长静音处把下一句开始时间错标到上一句结尾（单条跨几分钟）。
+      # 现改为 asr_precise.py：分块检测人声 -> 只拼接人声区间识别 -> 按区间映射回原时间轴。
+      # -mc 0 / -sns 仍用于抑制无对白片段的重复幻觉。
+      if ! python3 -u "$SCRIPT_DIR/asr_precise.py" "$tmp/audio.wav" "$tmp/asr.srt" \
+        "$MODEL_PATH" "$VAD_MODEL_PATH" "$LANG_MODE" 2>"$tmp/whisper.log"; then
+        echo "语音识别失败："
+        tail -20 "$tmp/whisper.log"
+        echo "临时文件保留在 $tmp"
+        exit 1
+      fi
     fi
     src_srt="$tmp/asr.srt"
     [ -s "$src_srt" ] || { echo "识别失败，临时文件保留在 $tmp"; exit 1; }

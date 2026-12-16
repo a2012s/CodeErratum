@@ -26,8 +26,9 @@ cp "$DIR/Info.plist" "$APP/Contents/Info.plist"
 cp "$DIR/auto_subtitle.command" "$APP/Contents/Resources/"
 cp "$DIR/translate_srt.py" "$APP/Contents/Resources/"
 cp "$DIR/asr_precise.py" "$APP/Contents/Resources/"
+cp "$DIR/asr_qwen.py" "$APP/Contents/Resources/"
 cp "$DIR/AppIcon.icns" "$APP/Contents/Resources/"
-chmod +x "$APP/Contents/Resources/auto_subtitle.command" "$APP/Contents/Resources/translate_srt.py" "$APP/Contents/Resources/asr_precise.py"
+chmod +x "$APP/Contents/Resources/auto_subtitle.command" "$APP/Contents/Resources/translate_srt.py" "$APP/Contents/Resources/asr_precise.py" "$APP/Contents/Resources/asr_qwen.py"
 
 echo "编译 SwiftUI App..."
 swiftc -O -disable-sandbox -parse-as-library \
