@@ -4,3 +4,5 @@
 .workbuddy/
 __pycache__/
 *.pyc
+
+*.zip
