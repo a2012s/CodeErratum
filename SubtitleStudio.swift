@@ -70,6 +70,7 @@ enum AsrBackend: String, CaseIterable, Identifiable {
     case auto = "auto"
     case qwen = "qwen"
     case whisper = "whisper"
+    case cloud = "cloud"
 
     var id: String { rawValue }
     var label: String {
@@ -77,8 +78,12 @@ enum AsrBackend: String, CaseIterable, Identifiable {
         case .auto: return "自动（优先 Qwen3-ASR）"
         case .qwen: return "Qwen3-ASR-1.7B"
         case .whisper: return "Whisper large-v3"
+        case .cloud: return "云端（最准，需 API / 上传）"
         }
     }
+
+    /// 是否依赖本机模型 / 命令行工具。云端引擎由服务端处理，仅依赖 ffmpeg + API。
+    var isLocal: Bool { self != .cloud }
 }
 
 enum JobStatus: String {
@@ -136,24 +141,39 @@ final class EnvironmentChecker: ObservableObject {
     private let qwenModelName = "Qwen3-ASR-1.7B-8bit"
     private let qwenAlignerName = "Qwen3-ForcedAligner-0.6B"
 
-    func check(config: TranslationConfig) async {
+    func check(config: TranslationConfig, asrBackend: AsrBackend = .auto) async {
         isChecking = true
         var result: [EnvItem] = []
+        // 云端识别由服务端完成，不需要本机 whisper / VAD / Qwen3-ASR 模型
+        let cloudASR = (asrBackend == .cloud)
 
         let ffmpeg = findBinary(["ffmpeg"])
         result.append(EnvItem(
             id: "ffmpeg", title: "ffmpeg（音频抽取）", ok: ffmpeg != nil,
             detail: ffmpeg ?? "未找到", fix: "brew install ffmpeg", required: true))
 
+        if cloudASR {
+            // 云端识别：本地无需语音模型 / VAD / Qwen3-ASR，只需可用的 API 配置
+            let urlOK = !config.baseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            let keyOK = !config.apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            result.append(EnvItem(
+                id: "cloud-asr-api",
+                title: "云端识别 API 配置（Base URL + Key，音频将上传至服务商）",
+                ok: urlOK && keyOK,
+                detail: urlOK && keyOK ? "已填写（与在线翻译共用同一份配置）" : "缺少 Base URL 或 API Key",
+                fix: "在「API 设置」填写服务商 Base URL 与 API Key；云端识别会用它们调用 qwen-audio-3.0-asr-flash",
+                required: true))
+        }
+
         let whisper = findBinary(["whisper-cli"])
         result.append(EnvItem(
             id: "whisper", title: "whisper-cli（语音识别）", ok: whisper != nil,
-            detail: whisper ?? "未找到", fix: "brew install whisper-cpp", required: true))
+            detail: whisper ?? "未找到", fix: "brew install whisper-cpp", required: !cloudASR))
 
         let vadSeg = findBinary(["whisper-vad-speech-segments"])
         result.append(EnvItem(
             id: "vad-segments", title: "whisper-vad-speech-segments（分块人声分段）", ok: vadSeg != nil,
-            detail: vadSeg ?? "未找到", fix: "brew reinstall whisper-cpp", required: true))
+            detail: vadSeg ?? "未找到", fix: "brew reinstall whisper-cpp", required: !cloudASR))
 
         let qwenPython = findQwenPython()
         result.append(EnvItem(
@@ -224,7 +244,7 @@ final class EnvironmentChecker: ObservableObject {
             id: "whisper-model", title: "语音模型 large-v3（高精度）", ok: modelOK,
             detail: modelOK ? String(format: "%.2f GB", Double(modelSize) / 1_073_741_824) : "未下载或文件不完整",
             fix: "mkdir -p ~/.cache/whisper && curl -L -o ~/.cache/whisper/\(whisperModelName) https://hf-mirror.com/ggerganov/whisper.cpp/resolve/main/\(whisperModelName)",
-            required: true))
+            required: !cloudASR))
 
         let vadURL = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent(".cache/whisper/\(vadModelName)")
@@ -234,7 +254,7 @@ final class EnvironmentChecker: ObservableObject {
             id: "vad-model", title: "VAD 模型 silero-v5.1.2（抑制无对白片段幻觉）", ok: vadOK,
             detail: vadOK ? String(format: "%.0f KB，已启用", Double(vadSize) / 1024) : "未下载或文件不完整",
             fix: "mkdir -p ~/.cache/whisper && curl -L -o ~/.cache/whisper/\(vadModelName) https://hf-mirror.com/ggml-org/whisper-vad/resolve/main/\(vadModelName)",
-            required: true))
+            required: !cloudASR))
 
         let brew = findBinary(["brew"])
         result.append(EnvItem(
@@ -261,7 +281,8 @@ final class EnvironmentChecker: ObservableObject {
         isChecking = false
     }
 
-    func workbuddyPrompt(config: TranslationConfig) -> String {
+    func workbuddyPrompt(config: TranslationConfig, asrBackend: AsrBackend = .auto) -> String {
+        let cloudASR = (asrBackend == .cloud)
         let osVersion = shell("sw_vers -productVersion")
         let build = shell("sw_vers -buildVersion")
         let chip = shell("sysctl -n machdep.cpu.brand_string")
@@ -275,6 +296,20 @@ final class EnvironmentChecker: ObservableObject {
         let backendLine = config.backend == .online
             ? "- 翻译后端：在线 API（Base URL：\(config.baseURL)，模型：\(config.apiModel)，密钥请用户在 GUI 内填写）"
             : "- 翻译后端：本地 Ollama，模型：\(config.ollamaModel)"
+        let asrLine = cloudASR
+            ? "- 语音识别：云端 qwen-audio-3.0-asr-flash（需 API Base URL + Key，音频会上传；无需本地模型）"
+            : "- 语音识别：本地引擎（Qwen3-ASR-1.7B 优先，回退 Whisper large-v3）"
+
+        let stepLocal = """
+        1. 安装缺失的命令行工具（ffmpeg、whisper.cpp）。
+        \(config.backend == .ollama ? "2. 启动 Ollama 服务并拉取模型 \(config.ollamaModel)。" : "2. 在线 API 模式无需安装 Ollama；请在 App「API 设置」中填写 Base URL、API Key 与模型名，并点「测试连接」验证。")
+        3. 下载 VAD 模型 silero-v5.1.2（约 0.9MB）到 ~/.cache/whisper/；Whisper 模式下还需 whisper large-v3（约 3.1GB）。推荐安装 Qwen3-ASR：`uv tool install "mlx-qwen3-asr[aligner]"`，首次识别会自动从 ModelScope 下载 Qwen3-ASR-1.7B 与 Qwen3-ForcedAligner-0.6B（约 4.3GB）到 ~/.cache/qwen3-asr/。
+        """
+        let stepCloud = """
+        1. 安装 ffmpeg（brew install ffmpeg），云端识别无需 whisper.cpp / VAD / 本地模型。
+        2. 在 App「API 设置」填写支持 DashScope generation 协议的服务商 Base URL 与 API Key（云端识别与在线翻译共用），并点「测试连接」验证。
+        3. 确认该服务商已开通 qwen-audio-3.0-asr-flash 音频识别模型；如端点不同，可用环境变量 ASR_CLOUD_BASE_URL 指定。
+        """
 
         return """
         我在 macOS 上使用「字幕工坊」App 生成日/韩影视的中文字幕。当前环境检查如下，请帮我补齐缺失项并实际验证可用。
@@ -284,23 +319,23 @@ final class EnvironmentChecker: ObservableObject {
         - 芯片：\(chip) / \(arch)
         - App 路径：\(appPath)
         \(backendLine)
+        \(asrLine)
 
         【环境检查结果】
         \(lines)
 
         【请执行】
-        1. 安装缺失的命令行工具（ffmpeg、whisper.cpp）。
-        \(config.backend == .ollama ? "2. 启动 Ollama 服务并拉取模型 \(config.ollamaModel)。" : "2. 在线 API 模式无需安装 Ollama；请在 App「API 设置」中填写 Base URL、API Key 与模型名，并点「测试连接」验证。")
-        3. 下载 VAD 模型 silero-v5.1.2（约 0.9MB）到 ~/.cache/whisper/；Whisper 模式下还需 whisper large-v3（约 3.1GB）。推荐安装 Qwen3-ASR：`uv tool install "mlx-qwen3-asr[aligner]"`，首次识别会自动从 ModelScope 下载 Qwen3-ASR-1.7B 与 Qwen3-ForcedAligner-0.6B（约 4.3GB）到 ~/.cache/qwen3-asr/。
-        4. 重新打开「字幕工坊」，确认环境检查面板全部为“就绪”。
+        \(cloudASR ? stepCloud : stepLocal)
+        4. 重新打开「字幕工坊」，确认环境检查面板中必需项全部为“就绪”。
         5. 如果发现 App 源码或内置脚本有兼容问题，直接修复并重新编译。
 
         不要只给文字说明，请在本机实际执行安装、配置与验证，并把结果告诉我。
         """
     }
 
-    func installCommands(config: TranslationConfig) -> String {
+    func installCommands(config: TranslationConfig, asrBackend: AsrBackend = .auto) -> String {
         var commands: [String] = []
+        let cloudASR = (asrBackend == .cloud)
         let brewMissing = items.first(where: { $0.id == "brew" })?.ok == false
         if brewMissing {
             commands.append("# 先安装 Homebrew：/bin/bash -c \"$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)\"")
@@ -308,15 +343,17 @@ final class EnvironmentChecker: ObservableObject {
         if items.first(where: { $0.id == "ffmpeg" })?.ok == false {
             commands.append("brew install ffmpeg")
         }
-        if items.first(where: { $0.id == "whisper" })?.ok == false {
-            commands.append("brew install whisper-cpp")
-        }
-        if items.first(where: { $0.id == "vad-segments" })?.ok == false {
-            commands.append("brew reinstall whisper-cpp")
-        }
-        if items.first(where: { $0.id == "qwen-runtime" })?.ok == false {
-            commands.append("# Qwen3-ASR 日语/韩语识别（推荐；模型首次识别自动下载）")
-            commands.append("uv tool install \"mlx-qwen3-asr[aligner]\" || pip3 install \"mlx-qwen3-asr[aligner]\"")
+        if !cloudASR {
+            if items.first(where: { $0.id == "whisper" })?.ok == false {
+                commands.append("brew install whisper-cpp")
+            }
+            if items.first(where: { $0.id == "vad-segments" })?.ok == false {
+                commands.append("brew reinstall whisper-cpp")
+            }
+            if items.first(where: { $0.id == "qwen-runtime" })?.ok == false {
+                commands.append("# Qwen3-ASR 日语/韩语识别（推荐；模型首次识别自动下载）")
+                commands.append("uv tool install \"mlx-qwen3-asr[aligner]\" || pip3 install \"mlx-qwen3-asr[aligner]\"")
+            }
         }
         if config.backend == .ollama {
             if items.first(where: { $0.id == "ollama-cli" })?.ok == false {
@@ -854,6 +891,7 @@ struct ContentView: View {
                 addFiles(urls)
             }
         }
+        .onChange(of: runner.asrBackend) { _, _ in recheck() }
         .onChange(of: runner.backend) { _, _ in recheck() }
         .onChange(of: runner.model) { _, _ in recheck() }
         .onChange(of: runner.apiBaseURL) { _, _ in recheck() }
@@ -874,7 +912,7 @@ struct ContentView: View {
     }
 
     private func recheck() {
-        Task { await checker.check(config: runner.config) }
+        Task { await checker.check(config: runner.config, asrBackend: runner.asrBackend) }
     }
 
     private var header: some View {
@@ -906,7 +944,7 @@ struct ContentView: View {
                 Text(checker.isChecking ? "正在检查运行环境…" : (missing.isEmpty ? "环境就绪" : "缺少 \(missing.count) 项必需环境"))
                     .font(.subheadline.bold())
                 Text(missing.isEmpty
-                     ? (runner.backend == .online ? "ffmpeg / 语音识别 / API 配置均可用" : "ffmpeg / 语音识别 / Ollama / 模型均可用")
+                     ? (runner.asrBackend == .cloud ? "ffmpeg / 云端识别 / API 配置均可用" : (runner.backend == .online ? "ffmpeg / 语音识别 / API 配置均可用" : "ffmpeg / 语音识别 / Ollama / 模型均可用"))
                      : missing.map { $0.title }.joined(separator: "、"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -915,7 +953,7 @@ struct ContentView: View {
             Spacer()
             if !missing.isEmpty {
                 Button("复制给 WorkBuddy") {
-                    checker.copyToPasteboard(checker.workbuddyPrompt(config: runner.config))
+                    checker.copyToPasteboard(checker.workbuddyPrompt(config: runner.config, asrBackend: runner.asrBackend))
                     runner.log("已复制环境诊断信息，可粘贴给 WorkBuddy 自动配置")
                 }
                 .buttonStyle(.borderedProminent)
@@ -1231,8 +1269,14 @@ struct ContentView: View {
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                .frame(width: 380)
+                .frame(width: 520)
                 Spacer()
+            }
+            if runner.asrBackend == .cloud {
+                Text("云端引擎会把音频上传到你配置的 API 服务商，准确度最高但会产生流量费用；其余三种在本地完成，视频不离开本机。")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
 
             List(checker.items) { item in
@@ -1263,12 +1307,12 @@ struct ContentView: View {
 
             HStack {
                 Button("复制给 WorkBuddy") {
-                    checker.copyToPasteboard(checker.workbuddyPrompt(config: runner.config))
+                    checker.copyToPasteboard(checker.workbuddyPrompt(config: runner.config, asrBackend: runner.asrBackend))
                     runner.log("已复制环境诊断信息")
                 }
                 .buttonStyle(.borderedProminent)
                 Button("复制安装命令") {
-                    checker.copyToPasteboard(checker.installCommands(config: runner.config))
+                    checker.copyToPasteboard(checker.installCommands(config: runner.config, asrBackend: runner.asrBackend))
                     runner.log("已复制安装命令")
                 }
                 .buttonStyle(.bordered)

@@ -15,7 +15,8 @@ MODEL_URL_FALLBACK="https://huggingface.co/ggerganov/whisper.cpp/resolve/main/gg
 VAD_MODEL_PATH="${SUB_VAD_MODEL:-$HOME/.cache/whisper/ggml-silero-v5.1.2.bin}"
 VAD_MODEL_URL="${SUB_VAD_MODEL_URL:-https://hf-mirror.com/ggml-org/whisper-vad/resolve/main/ggml-silero-v5.1.2.bin}"
 VAD_MODEL_URL_FALLBACK="https://huggingface.co/ggml-org/whisper-vad/resolve/main/ggml-silero-v5.1.2.bin"
-# 语音识别后端：auto（默认，有 Qwen3-ASR 时优先用）| qwen | whisper
+# 语音识别后端：auto（默认，有 Qwen3-ASR 时优先用）| qwen | whisper | cloud
+#   cloud: 云端 qwen-audio-3.0-asr-flash，复用 LLM_BASE_URL / LLM_API_KEY，音频会上传
 ASR_BACKEND="${ASR_BACKEND:-auto}"
 QWEN_ASR_MODEL="${QWEN_ASR_MODEL:-$HOME/.cache/qwen3-asr/Qwen3-ASR-1.7B-8bit}"
 QWEN_ASR_ALIGNER="${QWEN_ASR_ALIGNER:-$HOME/.cache/qwen3-asr/Qwen3-ForcedAligner-0.6B}"
@@ -54,9 +55,13 @@ find_qwen_python() {
   return 1
 }
 
-for c in ffmpeg python3 curl whisper-vad-speech-segments; do
+# ffmpeg/python3/curl 始终需要；whisper-vad 仅在本地引擎（非云端）时需要
+for c in ffmpeg python3 curl; do
   command -v "$c" >/dev/null 2>&1 || { echo "缺少命令: $c"; exit 1; }
 done
+if [ "${ASR_BACKEND:-auto}" != "cloud" ]; then
+  command -v whisper-vad-speech-segments >/dev/null 2>&1 || { echo "缺少命令: whisper-vad-speech-segments"; exit 1; }
+fi
 
 # 是否需要语音识别（只有拖入视频时才需要下载语音模型）
 needs_asr=0
@@ -68,6 +73,7 @@ for input in "$@"; do
 done
 
 USE_QWEN=0
+USE_CLOUD=0
 QWEN_PY="$(find_qwen_python || true)"
 if [ "$needs_asr" -eq 1 ]; then
   case "$ASR_BACKEND" in
@@ -78,6 +84,12 @@ if [ "$needs_asr" -eq 1 ]; then
         exit 1
       fi
       USE_QWEN=1 ;;
+    cloud)
+      if [ -z "${LLM_API_KEY:-}" ]; then
+        echo "云端识别缺少 API Key：请在「API 设置」填写（或设置 LLM_API_KEY）。"
+        exit 1
+      fi
+      USE_CLOUD=1 ;;
     whisper)
       USE_QWEN=0 ;;
     auto|*)
@@ -88,12 +100,13 @@ if [ "$needs_asr" -eq 1 ]; then
   esac
 fi
 
-if [ "$needs_asr" -eq 1 ] && [ "$USE_QWEN" -eq 0 ]; then
+if [ "$needs_asr" -eq 1 ] && [ "$USE_QWEN" -eq 0 ] && [ "$USE_CLOUD" -eq 0 ]; then
   command -v whisper-cli >/dev/null 2>&1 || { echo "缺少命令: whisper-cli（brew install whisper-cpp）"; exit 1; }
 fi
 
-if [ "$needs_asr" -eq 1 ]; then
+if [ "$needs_asr" -eq 1 ] && [ "$USE_CLOUD" -eq 0 ]; then
   # VAD（Silero）用于跳过无对白/纯音乐片段，避免识别模型在静音或背景音乐上产生幻觉
+  # 云端识别由服务端自行处理静音，无需本地 VAD 模型
   if [ ! -s "$VAD_MODEL_PATH" ]; then
     echo "首次运行：下载 VAD 语音检测模型（约 0.9MB）..."
     mkdir -p "$(dirname "$VAD_MODEL_PATH")"
@@ -177,7 +190,18 @@ for input in "$@"; do
     dur_sec="$(($(stat -f%z "$tmp/audio.wav") / 32000))"
     printf '音频时长: %02d:%02d:%02d\n' $((dur_sec / 3600)) $(((dur_sec % 3600) / 60)) $((dur_sec % 60))
 
-    if [ "$USE_QWEN" -eq 1 ]; then
+    if [ "$USE_CLOUD" -eq 1 ]; then
+      echo "语音识别（语言: ${LANG_MODE}，云端 qwen-audio-3.0-asr-flash，音频将上传）..."
+      # 云端高精度识别：按 240s 切段上传，字级时间戳还原 SRT。
+      # 复用 LLM_BASE_URL / LLM_API_KEY；进度行格式与 whisper-cli 一致，界面可直接显示。
+      if ! python3 -u "$SCRIPT_DIR/asr_cloud.py" "$tmp/audio.wav" "$tmp/asr.srt" \
+        "$LANG_MODE" 2>"$tmp/whisper.log"; then
+        echo "云端语音识别失败："
+        tail -20 "$tmp/whisper.log"
+        echo "临时文件保留在 $tmp"
+        exit 1
+      fi
+    elif [ "$USE_QWEN" -eq 1 ]; then
       echo "语音识别（语言: ${LANG_MODE}，Qwen3-ASR-1.7B + VAD 分块 + 原时间轴映射）..."
       # Qwen3-ASR：非 Whisper 架构的日语/韩语强模型；仍用 Silero VAD 过滤无对白片段，
       # 每块 <=25 秒，逐块识别后用 Qwen3-ForcedAligner 对齐并映射回原时间轴。

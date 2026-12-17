@@ -1,8 +1,8 @@
 # 字幕工坊 Subtitle Studio
 
-一个 macOS 原生 GUI 工具：把**没有中文字幕的日语/韩语影视**自动转成中文字幕。语音识别在本机完成（Qwen3-ASR / Whisper 双引擎）；翻译可选本地 Ollama 或在线大模型 API。选择本地后端时视频与字幕不会离开本机；选择在线后端时字幕文本会发送给对应服务商。
+一个 macOS 原生 GUI 工具：把**没有中文字幕的日语/韩语影视**自动转成中文字幕。语音识别可选**本地引擎**（Qwen3-ASR / Whisper 双引擎，全程离线）或**云端引擎**（qwen-audio-3.0-asr-flash，准确度更高，音频会上传）；翻译可选本地 Ollama 或在线大模型 API。选择本地后端时视频与字幕不会离开本机；选择云端/在线后端时音频或字幕文本会发送给对应服务商。
 
-核心链路：`ffmpeg` 抽音频 → 本地语音识别（`Qwen3-ASR-1.7B` 或 `whisper.cpp`）→ 保存原语言 `.srt` → 翻译（本地 Ollama / 在线 OpenAI 兼容 API）→ 输出与视频同名的 `.zh.srt`。
+核心链路：`ffmpeg` 抽音频 → 语音识别（本地 `Qwen3-ASR-1.7B` / `whisper.cpp`，或云端 `qwen-audio-3.0-asr-flash`）→ 保存原语言 `.srt` → 翻译（本地 Ollama / 在线 OpenAI 兼容 API）→ 输出与视频同名的 `.zh.srt`。
 
 仓库镜像：[Gitee](https://gitee.com/a2012swjj/subtitle-studio) · [GitHub](https://github.com/a2012s/subtitle-studio)（两边同步，内容一致）
 
@@ -10,7 +10,11 @@
 
 - 拖入视频或已有 `.srt`，支持一次拖多个文件
 - 自动生成中文字幕，保留字幕编号与时间轴
-- **本地语音识别双引擎**：默认优先 **Qwen3-ASR-1.7B**（阿里通义开源，Apache-2.0，非 Whisper 架构，经 Apple Silicon MLX 本地推理，日语/韩语口语与同音词更稳）；未安装其运行环境时自动回退 **Whisper large-v3**。可在「环境检查」面板切换，命令行用 `ASR_BACKEND=auto|qwen|whisper`
+- **语音识别三引擎**：
+  - **云端 `qwen-audio-3.0-asr-flash`（v1.5.0，准确度最高）**：日语人名、同音词、专有名词识别明显更稳，断句自然；音频按 240 秒切段上传，字级时间戳还原字幕。复用「API 设置」里的 Base URL 与 Key，无需下载任何模型。约 ¥0.00022/秒（≈ ¥0.79/小时）。**音频会上传到你配置的服务商**。
+  - **本地 Qwen3-ASR-1.7B**（默认优先）：阿里通义开源，Apache-2.0，非 Whisper 架构，Apple Silicon MLX 本地推理；未安装其运行环境时自动回退 Whisper large-v3。
+  - **本地 Whisper large-v3**：离线可用，无需 API。
+  - 可在「环境检查」面板切换，命令行用 `ASR_BACKEND=auto|qwen|whisper|cloud`
 - 识别完成后先保存一份原语言字幕（如 `电影名.ja.srt` / `电影名.ko.srt`），再输出中文 `电影名.zh.srt`；可用 `SUB_KEEP_ORIG=0` 关闭
 - 语言可选：自动识别 / 日语 / 韩语
 - **翻译后端可选**：本地 Ollama（`qwen3:14b` / `qwen3.5:9b`）或在线 OpenAI 兼容 API
@@ -27,6 +31,8 @@
 ## 效果边界
 
 根据整片实测，日语音频→中文字幕的端到端语义准确率约 **83–85%**。敬语、专有名词和时间轴建议人工抽查。
+
+**云端引擎（v1.5.0，推荐追求准确度时用）**：`qwen-audio-3.0-asr-flash`。在低码率影视音源整片实测中，对人名、同音词、专有名词的识别明显优于两个本地引擎——本地引擎在人名、同音词、固定搭配上出现的多处误识，云端均可正确还原；断句也更接近自然语句。整片（2 小时 16 分）切 35 段全部成功，约 ¥1.8。缺点是需联网、音频会上传，且依赖服务商开通该音频模型。
 
 **Qwen3-ASR 本地模型（v1.4.0）**：除 Whisper 外新增 Qwen3-ASR-1.7B + Qwen3-ForcedAligner-0.6B，全程本机推理。实测对比：
 
@@ -50,9 +56,11 @@ macOS 系统自带字幕只支持英语语音生成英文字幕，也不支持�
 - Xcode Command Line Tools
 - Homebrew
 - ffmpeg
-- whisper.cpp（提供 `whisper-cli` 与 `whisper-vad-speech-segments`，需支持 `--vad`，建议 1.9 及以上）
-- whisper 语音模型 `ggml-large-v3`（约 3.1GB，高精度；使用 Qwen3-ASR 时可暂不下载）
-- VAD 语音检测模型 `ggml-silero-v5.1.2`（约 0.9MB，用于跳过无对白片段、抑制循环幻觉）
+- **选择云端识别（`ASR_BACKEND=cloud`）时**：无需 whisper.cpp / 语音模型 / VAD 模型，只需下方「在线」API 配置（复用同一份 Base URL 与 Key）
+- **选择本地识别时**才需要：
+  - whisper.cpp（提供 `whisper-cli` 与 `whisper-vad-speech-segments`，需支持 `--vad`，建议 1.9 及以上）
+  - whisper 语音模型 `ggml-large-v3`（约 3.1GB，高精度；使用 Qwen3-ASR 时可暂不下载）
+  - VAD 语音检测模型 `ggml-silero-v5.1.2`（约 0.9MB，用于跳过无对白片段、抑制循环幻觉）
 - **推荐可选**：Qwen3-ASR 本地识别（Python 3.10+ / Apple Silicon）
   - `mlx-qwen3-asr[aligner]`（含日语/韩语分词对齐依赖）
   - 模型 `Qwen3-ASR-1.7B-8bit`（约 2.5GB）与 `Qwen3-ForcedAligner-0.6B`（约 1.8GB），首次识别自动从 ModelScope 下载到 `~/.cache/qwen3-asr/`
@@ -122,7 +130,7 @@ LLM_MODEL=deepseek-chat \
 
 [Gitee Releases](https://gitee.com/a2012swjj/subtitle-studio/releases) 提供编译好的 App：
 
-- 直接下载（v1.4.0）：[Gitee](https://gitee.com/a2012swjj/subtitle-studio/releases/download/v1.4.0/SubtitleStudio-1.4.0-macos-arm64.zip) · [GitHub](https://github.com/a2012s/subtitle-studio/releases/download/v1.4.0/SubtitleStudio-1.4.0-macos-arm64.zip)
+- 直接下载（v1.5.0）：[Gitee](https://gitee.com/a2012swjj/subtitle-studio/releases/download/v1.5.0/SubtitleStudio-1.5.0-macos-arm64.zip) · [GitHub](https://github.com/a2012s/subtitle-studio/releases/download/v1.5.0/SubtitleStudio-1.5.0-macos-arm64.zip)
 - 适用：**Apple Silicon（M 系列）+ macOS 14 及以上**
 - Intel Mac 请下载源码后用命令行脚本，GUI 版当前只编译 arm64
 
@@ -140,7 +148,7 @@ LLM_MODEL=deepseek-chat \
 >
 > 想彻底去掉这个提示，需要加入 Apple Developer Program（年费）并用 Developer ID 签名 + 公证。
 
-下载后仍需按上面的「安装依赖」准备好 ffmpeg、whisper-cli；推荐再装 `mlx-qwen3-asr[aligner]` 启用 Qwen3-ASR 本地识别（模型首次识别自动下载）。翻译后端可选本地 Ollama 或在线 API。App 启动时会自检并提示缺什么。
+下载后按所选识别引擎准备环境：选择**云端识别**只需 ffmpeg + 在「API 设置」填好服务商 Base URL 与 Key（无需本地模型）；选择**本地识别**需按上面的「安装依赖」准备 ffmpeg、whisper-cli，推荐再装 `mlx-qwen3-asr[aligner]`（模型首次识别自动下载）。翻译后端可选本地 Ollama 或在线 API。App 启动时会按当前引擎自检并提示缺什么。
 
 ## 从源码构建 App
 
@@ -156,7 +164,7 @@ open "字幕工坊.app"
 ## 使用
 
 1. 打开「字幕工坊」
-2. 等待顶部环境检查显示“环境就绪”（点「环境检查」可在详情面板底部切换语音识别引擎：自动优先 Qwen3-ASR / 仅 Qwen3-ASR / 仅 Whisper）
+2. 等待顶部环境检查显示“环境就绪”（点「环境检查」可在详情面板底部切换语音识别引擎：自动优先 Qwen3-ASR / 仅 Qwen3-ASR / 仅 Whisper / 云端最准）。选云端后只需在「API 设置」填好 Base URL 与 Key，无需本地模型；注意音频会上传。
 3. 把视频文件拖进窗口，或点击“选择文件”
 4. 运行日志区会实时滚动：语音识别阶段显示带时间轴的原文片段；翻译阶段按批显示对照结果：
 
@@ -184,7 +192,7 @@ open "字幕工坊.app"
 
 ```bash
 SUB_LANG=ja              # ja / ko / auto
-ASR_BACKEND=auto         # auto（装了 Qwen3-ASR 就用）/ qwen / whisper
+ASR_BACKEND=auto         # auto（装了 Qwen3-ASR 就用）/ qwen / whisper / cloud
 QWEN_ASR_MODEL=~/.cache/qwen3-asr/Qwen3-ASR-1.7B-8bit
 QWEN_ASR_ALIGNER=~/.cache/qwen3-asr/Qwen3-ForcedAligner-0.6B
 QWEN_ASR_CHUNK=25        # Qwen3-ASR 每块最长秒数
@@ -199,12 +207,18 @@ TRANSLATE_BACKEND=ollama
 OLLAMA_HOST=http://127.0.0.1:11434
 OLLAMA_MODEL=qwen3:14b
 
-# 在线 API 后端
+# 在线 API 后端（云端识别与在线翻译共用 LLM_BASE_URL / LLM_API_KEY）
 TRANSLATE_BACKEND=openai
 LLM_BASE_URL=https://api.deepseek.com/v1
 LLM_API_KEY=你的密钥
 LLM_MODEL=deepseek-chat
 LLM_TIMEOUT=120          # 秒
+
+# 云端识别（ASR_BACKEND=cloud 时生效；Base URL / Key 默认复用上面两项）
+ASR_CLOUD_BASE_URL=       # 可选，DashScope generation 端点；留空则从 LLM_BASE_URL 的域名自动推导
+ASR_CLOUD_API_KEY=        # 可选，单独指定识别密钥；留空则用 LLM_API_KEY
+ASR_CLOUD_MODEL=qwen-audio-3.0-asr-flash
+ASR_CLOUD_SEG=240         # 每段秒数（上限 300，默认 240）
 ```
 
 示例：
@@ -213,6 +227,11 @@ LLM_TIMEOUT=120          # 秒
 SUB_LANG=ja ./auto_subtitle.command 电影.mkv
 TRANSLATE_BACKEND=openai LLM_BASE_URL=https://api.openai.com/v1 \
   LLM_API_KEY=sk-xxx LLM_MODEL=gpt-4o-mini ./auto_subtitle.command 电影.mkv
+
+# 云端识别 + 在线翻译（最准，音频会上传；Key 与 Base URL 复用）：
+ASR_BACKEND=cloud TRANSLATE_BACKEND=openai \
+  LLM_BASE_URL=https://你的服务商域名/compatible-mode/v1 \
+  LLM_API_KEY=sk-xxx LLM_MODEL=你的模型名 ./auto_subtitle.command 电影.mkv
 ```
 
 ## 目录结构
@@ -223,6 +242,7 @@ TRANSLATE_BACKEND=openai LLM_BASE_URL=https://api.openai.com/v1 \
 ├── Info.plist               # App 配置
 ├── AppIcon.icns             # 应用图标
 ├── auto_subtitle.command    # 一键流水线：抽音频 → 识别 → 保存原文 SRT → 翻译
+├── asr_cloud.py             # 云端识别（v1.5.0）：DashScope 音频识别 + 字级时间戳还原 SRT，复用 API 配置
 ├── asr_qwen.py              # Qwen3-ASR-1.7B 本地识别：VAD 分段 + MLX 推理 + 强制对齐 + 原时间轴映射
 ├── asr_precise.py           # Whisper 识别模块：分块 VAD 去静音 + 原时间轴映射
 ├── translate_srt.py         # SRT 翻译模块，支持 Ollama 与 OpenAI 兼容 API，含 --test 连接测试
