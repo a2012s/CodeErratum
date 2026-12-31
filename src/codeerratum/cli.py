@@ -1118,6 +1118,11 @@ def stats() -> None:
                 f"[yellow]{unclosed} 条逃逸缺陷尚未关联新规则或回归用例；"
                 "用 escape-close 闭合。[/yellow]"
             )
+        by_source = s.get("escape_by_source") or []
+        if by_source:
+            console.print(
+                "按来源：" + " / ".join(f"{row['source']} {row['n']}" for row in by_source)
+            )
     if s["by_category"]:
         console.print("\n[bold]按分类（total / rejected）[/bold]")
         for row in s["by_category"][:10]:
@@ -1355,13 +1360,15 @@ def suggest_rules(
 def regress(
     repo: Path = typer.Option(Path("."), "--repo", help="仓库路径"),
     write: bool = typer.Option(False, "--write", help=f"把回归卡片追加写入 {REGRESSIONS_FILE}"),
-    tests_dir: Path | None = typer.Option(
+    tests_dir: str | None = typer.Option(
         None, "--tests-dir", help="同时生成 pytest 骨架的目录（已存在文件不覆盖）"
     ),
     append_rules_flag: bool = typer.Option(
         False, "--append-rules", help=f"把重复确认的模式追加写入 {HOUSE_RULES_FILE}"
     ),
-    min_count: int = typer.Option(2, "--min", help="同一目录+分类被确认几次才算模式"),
+    min_count: int = typer.Option(
+        2, "--min", min=2, max=100, help="同一目录+分类被确认几次才算模式"
+    ),
 ) -> None:
     """把已采纳的真 bug 回流成回归用例卡片与候选规则。"""
     repo_root = _resolve_repo_or_exit(repo)
@@ -1370,6 +1377,7 @@ def regress(
         console.print("[yellow]暂无已采纳 finding。先用 accept 或 reconcile 确认真 bug。[/yellow]")
         return
 
+    tests_dir = (tests_dir or "").strip() or None
     if not (write or tests_dir is not None or append_rules_flag):
         console.print(f"[bold]候选回归用例（{len(rows)} 条已采纳）[/bold]\n")
         for row in rows[:5]:
@@ -1392,7 +1400,9 @@ def regress(
         console.print(f"[green]回归卡片：新增 {added} 条，已存在 {dup} 条 → {path}[/green]")
 
     if tests_dir is not None:
-        target = tests_dir if tests_dir.is_absolute() else repo_root / tests_dir
+        target = Path(tests_dir)
+        if not target.is_absolute():
+            target = repo_root / target
         try:
             added, skipped = write_test_skeletons(target, rows)
         except OSError as exc:
@@ -1439,6 +1449,7 @@ def escape(
     repo: Path = typer.Option(Path("."), "--repo", help="仓库路径"),
 ) -> None:
     """登记一条绕过审查、逃逸到线上/测试环境的真缺陷。"""
+    source = source.strip().lower()
     if source not in {"prod", "test", "user"}:
         console.print("[red]--source 只能是 prod / test / user[/red]")
         raise typer.Exit(1)

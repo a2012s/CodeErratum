@@ -52,7 +52,9 @@ runs:
 
     - name: Install CodeErratum
       shell: bash
-      run: pip install "${{ inputs.pip-spec }}"
+      env:
+        CODEERRATUM_PIP_SPEC: ${{ inputs.pip-spec }}
+      run: pip install "$CODEERRATUM_PIP_SPEC"
 
     # fetch-depth: 0 is required in the caller's checkout step: the review diffs
     # base...head, and a shallow clone cannot see the merge base.
@@ -62,22 +64,26 @@ runs:
         CODEERRATUM_MODELS: ${{ inputs.models }}
         CODEERRATUM_MODE: ${{ inputs.mode }}
         GITHUB_TOKEN: ${{ inputs.github-token }}
+        CODEERRATUM_MAX_INLINE: ${{ inputs.max-inline }}
+        CODEERRATUM_MAX_UNITS: ${{ inputs.max-units }}
+        CODEERRATUM_PATHS: ${{ inputs.paths }}
+        CODEERRATUM_RULES: ${{ inputs.rules }}
         CODEERRATUM_FAIL_ON_BLOCKING: ${{ inputs.fail-on-blocking }}
+      # Every input is read from the environment, never interpolated into shell
+      # source, so any value (quotes, spaces, `$(...)`) stays plain data.
       run: |
-        args=(--post --max-inline "${{ inputs.max-inline }}")
+        args=(--post --max-inline "$CODEERRATUM_MAX_INLINE")
         # Empty means auto (CLI default); an explicit value is passed as-is,
         # where 0 keeps its "review everything" meaning.
-        if [ -n "${{ inputs.max-units }}" ]; then
-          args+=(--max-units "${{ inputs.max-units }}")
+        if [ -n "$CODEERRATUM_MAX_UNITS" ]; then
+          args+=(--max-units "$CODEERRATUM_MAX_UNITS")
         fi
-        if [ -n "${{ inputs.paths }}" ]; then
-          args+=(--path "${{ inputs.paths }}")
+        if [ -n "$CODEERRATUM_PATHS" ]; then
+          args+=(--path "$CODEERRATUM_PATHS")
         fi
-        if [ -n "${{ inputs.rules }}" ]; then
-          args+=(--rules "${{ inputs.rules }}")
+        if [ -n "$CODEERRATUM_RULES" ]; then
+          args+=(--rules "$CODEERRATUM_RULES")
         fi
-        # Passed through env instead of interpolating into shell source so an
-        # input value can never be parsed as shell syntax.
         if [ "$CODEERRATUM_FAIL_ON_BLOCKING" = "true" ]; then
           args+=(--fail-on-blocking)
         fi

@@ -17,6 +17,10 @@
   `from codeerratum import x` 与 `from .. import x` 写法并加包分类元测试；
   CLI `escape --finding` 歧义前缀改为报错；accepted 候选规则去掉计数并挂在独立标题下，
   重复运行不漂移。
+- 继续收紧入口边界：Action 所有输入改经环境变量传入（不再直接插值进 shell）；
+  CLI `escape --source` 忽略大小写、`regress --min` 限制 2–100、空白 `--tests-dir`
+  视为未提供，`stats` 展示逃逸来源分布；逃逸登记对完全相同的记录幂等，空白的
+  rule/regression 不会把缺陷伪造成已闭合。
 
 ## [0.8.2] — 2026-12-31
 

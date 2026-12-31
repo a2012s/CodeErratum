@@ -254,6 +254,7 @@ def test_cli_escape_and_escape_close(tmp_path: Path, monkeypatch):
     assert stats.exit_code == 0, stats.stdout
     assert "逃逸缺陷率" in stats.stdout
     assert "1 条逃逸缺陷尚未关联" in stats.stdout
+    assert "按来源" in stats.stdout and "test 1" in stats.stdout
 
     closed = runner.invoke(
         app, ["escape-close", defect_id, "--regression", "tests/test_regression_aaaa.py"]
@@ -269,6 +270,54 @@ def test_cli_escape_rejects_bad_input(tmp_path: Path, monkeypatch):
     assert runner.invoke(app, ["escape"]).exit_code == 1
     assert runner.invoke(app, ["escape-close", "nonexistent", "--rule", "r.md"]).exit_code == 1
     assert runner.invoke(app, ["escape-close", "nonexistent"]).exit_code == 1
+
+
+def test_cli_regress_rejects_bad_min_and_ignores_blank_tests_dir(tmp_path: Path, monkeypatch):
+    from codeerratum.pipeline import store_for
+
+    monkeypatch.chdir(tmp_path)
+    _seed_accepted(store_for(tmp_path))
+    runner = CliRunner()
+
+    bad = runner.invoke(app, ["regress", "--repo", str(tmp_path), "--min", "0", "--write"])
+    assert bad.exit_code != 0
+    assert not (tmp_path / ".codeerratum" / "regressions.md").exists()
+
+    res = runner.invoke(
+        app, ["regress", "--repo", str(tmp_path), "--tests-dir", "   ", "--append-rules"]
+    )
+    assert res.exit_code == 0, res.stdout
+    assert not list(tmp_path.glob("test_regression_*.py"))
+    assert not list(tmp_path.glob("**/test_regression_*.py"))
+
+
+def test_cli_escape_source_is_case_insensitive(tmp_path: Path, monkeypatch):
+    from codeerratum.pipeline import store_for
+
+    monkeypatch.chdir(tmp_path)
+    res = CliRunner().invoke(
+        app, ["escape", "--repo", str(tmp_path), "--claim", "线上空指针", "--source", " PROD "]
+    )
+    assert res.exit_code == 0, res.stdout
+    assert store_for(tmp_path).escaped_defects()[0]["source"] == "prod"
+
+
+def test_escape_record_is_idempotent_and_blank_closure_does_not_count(tmp_path: Path):
+    store = ReviewStore(tmp_path / "feedback.db")
+    first = store.add_escaped_defect("dup", "prod", file="src/a.py", rule="  ")
+    second = store.add_escaped_defect("dup", "prod", file="src/a.py")
+    assert first == second
+    assert len(store.escaped_defects()) == 1
+    assert store.stats()["escaped_unclosed"] == 1
+
+    # Blank closure paths must not flip the defect to closed.
+    assert store.link_escape_closure(first, rule="   ", regression="")
+    s = store.stats()
+    assert s["escaped_closed"] == 0 and s["escaped_unclosed"] == 1
+
+    assert store.link_escape_closure(first, rule="rules.md")
+    s = store.stats()
+    assert s["escaped_closed"] == 1 and s["escaped_unclosed"] == 0
 
 
 def test_render_case_contains_traceable_fields():

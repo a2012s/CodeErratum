@@ -417,10 +417,38 @@ class ReviewStore:
         rule: str | None = None,
         regression: str | None = None,
     ) -> str:
-        """Record a real defect that reached prod/test outside the review loop."""
-        defect_id = uuid.uuid4().hex[:12]
-        created_at = datetime.now(UTC).isoformat()
+        """Record a real defect that reached prod/test outside the review loop.
+
+        Identical records (same claim, source, file, category, finding) are
+        idempotent and return the existing id; rule/regression supplied on a
+        retry only fill blanks. Blank closure paths are stored as NULL so they
+        can never masquerade as closed.
+        """
+        rule = (rule or "").strip() or None
+        regression = (regression or "").strip() or None
+        finding_id = (finding_id or "").strip() or None
+        file = (file or "").strip()
+        category = (category or "").strip()
+        claim = (claim or "").strip()
+        source = (source or "").strip().lower()
         with self._conn() as conn:
+            existing = conn.execute(
+                "SELECT id, rule, regression FROM escaped_defects WHERE claim=? AND source=? "
+                "AND COALESCE(file,'')=? AND COALESCE(category,'')=? "
+                "AND COALESCE(finding_id,'')=?",
+                (claim, source, file, category, finding_id or ""),
+            ).fetchone()
+            if existing is not None:
+                merged_rule = rule if rule is not None else existing["rule"]
+                merged_regression = regression if regression is not None else existing["regression"]
+                if (merged_rule, merged_regression) != (existing["rule"], existing["regression"]):
+                    conn.execute(
+                        "UPDATE escaped_defects SET rule=?, regression=? WHERE id=?",
+                        (merged_rule, merged_regression, existing["id"]),
+                    )
+                return existing["id"]
+            defect_id = uuid.uuid4().hex[:12]
+            created_at = datetime.now(UTC).isoformat()
             conn.execute(
                 "INSERT INTO escaped_defects "
                 "(id, finding_id, file, category, claim, source, rule, regression, created_at) "
@@ -450,6 +478,8 @@ class ReviewStore:
         self, defect_id: str, rule: str | None = None, regression: str | None = None
     ) -> bool:
         """Attach the new rule / regression case that closes an escaped defect."""
+        rule = (rule or "").strip() or None
+        regression = (regression or "").strip() or None
         with self._conn() as conn:
             row = conn.execute(
                 "SELECT rule, regression FROM escaped_defects WHERE id = ?", (defect_id,)
@@ -633,7 +663,8 @@ class ReviewStore:
             escaped = conn.execute("SELECT COUNT(*) FROM escaped_defects").fetchone()[0]
             escaped_closed = conn.execute(
                 "SELECT COUNT(*) FROM escaped_defects "
-                "WHERE rule IS NOT NULL OR regression IS NOT NULL"
+                "WHERE (rule IS NOT NULL AND TRIM(rule) <> '') "
+                "OR (regression IS NOT NULL AND TRIM(regression) <> '')"
             ).fetchone()[0]
             escape_by_source = conn.execute(
                 "SELECT source, COUNT(*) AS n FROM escaped_defects GROUP BY source ORDER BY n DESC"
