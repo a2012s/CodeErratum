@@ -8,6 +8,14 @@
 
 ### 新增
 
+- **第六批 · 后台任务（B5 扩展契约，PiCore 本地执行）+ real-pi 自定义 provider**
+  - **PiCore**：新增 `picore/picore/tasks.py`（`BackgroundTaskManager`）——项目级后台任务，`argv` 数组直传不经 shell、子进程独立进程组、输出保留 64 KiB 尾部环形缓冲；取消先 SIGTERM、2 秒后 SIGKILL；PiCore 退出时取消运行中任务；内存态（不写 `state.json`，重启清空）；写审计 `task.start` / `task.cancel` / `task.finish`。
+  - **HTTP / 事件 / 能力**：新增 `GET /api/tasks`、`POST /api/tasks`、`GET /api/tasks/{id}`、`POST /api/tasks/{id}/cancel`（只读拒绝写操作）；状态变化广播 `event:task.updated`；`hello.ack.capabilities` 增加 `backgroundTasks: true`，schema 同步登记事件枚举与能力字段。
+  - **Web**：新增 `web/src/lib/tasks.ts`（类型、命令行拆词 `parseCommandLine`、状态/退出码文案）、`web/src/components/TasksScreen.tsx`（列表 / 输出尾 / 启动 / 取消 / 表单校验）、`http.ts` 请求与 `state/model.ts` 动作（`openTasks` / `loadTasks` / `startBackgroundTask` / `cancelBackgroundTask`，`task.updated` 事件刷新）；顶栏入口仅在 `ack.capabilities.backgroundTasks` 为真时渲染。
+  - **macOS**：新增 `TaskModels.swift`（`BackgroundTaskInfo` / `TaskFormat` / `TaskCommandLine`）、`PiCoreHTTPClient` 的 `tasks` / `startTask` / `cancelTask`、`WorkspaceStore` 后台任务状态、`TasksWindowView` 窗口（⌘⇧B）与菜单项（仅 `backgroundTasksAvailable` 时出现，`AppModel` 从 `hello.ack` 取能力）；`PiMacWindowID.tasks`。
+  - **real-pi 工作流**：`.github/workflows/real-pi.yml` 增加可选 secret `PI_MODELS_JSON`（自定义 provider 的 models.json 全文，apiKey 可用 `$ENV_NAME` 占位），`test_real_pi.py` 真正使用 `PI_MODEL`（拼 `--model`）。
+  - **测试**：新增 `picore/tests/test_tasks.py`（7 例）、`web/tests/tasks.test.ts`（7 例）、`web/tests/model.tasks.test.ts`（9 例）、`web/tests/TasksScreen.test.tsx`（8 例）、`App.shell.test.tsx` 能力门控（2 例）、`macos/Tests/PiMacKitTests/TaskModelsTests.swift`（8 例）；覆盖率水位抬高到语句 / 行 83.66%、分支 82.94%、函数 86.32%（pytest 447 passed + 4 skipped，swift 133，vitest 463 / 32 files）。
+
 - **第五批 · Web 端会话回收站面板（补齐三端入口）**
   - 新增 `web/src/lib/trash.ts`（回收站类型与派生文案：字节/时间格式化、超限原因、清理预览/完成摘要、确认文案）、`web/src/components/TrashScreen.tsx`（统计与限额、超限提示、条目列表、预览结果、清理结果、内联二次确认面板）、顶栏 🗑 按钮与 `AppState` 动作（`openTrash` / `loadTrash` / `previewTrashCollect` / `collectTrash`）。
   - 授权链与 macOS 对齐：`预览清理`（`dryRun=true`，不改磁盘）→ 确认框 → `确认清理`（`dryRun=false`）；没有带可删条目的预览时按钮禁用且状态层拒发请求；只读模式拒绝；真删后重拉列表并落结果；预览失败清预览、真删失败保留预览。

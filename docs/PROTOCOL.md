@@ -69,6 +69,10 @@ Token 校验顺序（`picore/picore/api/auth.py` `_resolve`）：
 | POST | `/git/checkout` | token | 切换或新建分支（body：`projectId`、`branch`、`create`）；工作区脏（含未跟踪）返回 409 `GIT_WORKTREE_DIRTY`（`details` 含 `branch` / `count` / `paths`），非法 / 不存在 / 重复新建返回 `BAD_REQUEST`；只读模式拒绝（`http.py`） |
 | GET | `/usage/summary` | token | 聚合会话 jsonl 的 assistant 用量：`days`（1–365，默认 30）内 `today` / `range` / `byDay` / `byModel` 与 `scan` 信息（`usage.py`） |
 | GET | `/usage/export` | token | 同上导出的附件（`format=csv\|json`，`Content-Disposition` 文件名 `pimac-usage-<endDate>.<fmt>`）（`http.py`） |
+| GET | `/tasks` | token | 后台任务列表（可选 `projectId` 过滤；按开始时间倒序，`outputTail` 截断 2000 字符）（`tasks.py`） |
+| POST | `/tasks` | token | 启动后台任务（body：`projectId`、`title` 可选、`argv` 字符串数组；argv 直传不经 shell；只读拒绝；写审计 `task.start`）（`http.py`） |
+| GET | `/tasks/{task_id}` | token | 单个后台任务详情（输出尾最多 64 KiB）；不存在返回 404 `NOT_FOUND`（`tasks.py`） |
+| POST | `/tasks/{task_id}/cancel` | token | 取消运行中任务：向进程组发 SIGTERM，2 秒后未退 SIGKILL；写审计 `task.cancel`；只读拒绝（`http.py`） |
 | GET | `/checkpoints`、POST `/checkpoints/restore`、DELETE `/checkpoints/{checkpoint_id}` | token | 轮次检查点列表 / 回退 / 删除（`http.py`） |
 | GET | `/inbox` | token | 跨会话待处理汇总（待确认 / 崩溃 / 运行中）（`http.py`） |
 | GET | `/permissions` | token | `http.py` |
@@ -125,7 +129,7 @@ Token 校验顺序（`picore/picore/api/auth.py` `_resolve`）：
 | `capabilities` | 服务端能力开关，见下 |
 | `ts` | 服务端时间戳（秒，浮点） |
 
-服务端能力集合 `SERVER_CAPABILITIES`（`ws.py`）固定为 `session`、`turn`、`stream`、`ui`、`fs`、`git` 六项，均为 `true`。
+服务端能力集合 `SERVER_CAPABILITIES`（`ws.py`）固定为 `session`、`turn`、`stream`、`ui`、`fs`、`git`、`backgroundTasks` 七项，均为 `true`。客户端只在 `backgroundTasks` 为真时显示后台任务入口（B5「UI 入口仅在探测到扩展时出现」）。
 
 客户端侧握手超时为 **10 秒**（`macos/Sources/PiMacKit/Transport/BridgeClient.swift`）。超时后客户端置 `handshakeTimedOut = true` 并唤醒挂起的 ack 等待者（`BridgeClient.swift`），避免"连接成功但永不 ack"导致重连停摆。
 

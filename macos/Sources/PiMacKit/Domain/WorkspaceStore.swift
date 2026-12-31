@@ -787,6 +787,59 @@ public final class WorkspaceStore: ObservableObject {
         }
     }
 
+    // MARK: - 后台任务（B5 扩展契约，PiCore 本地执行）
+
+    @Published public private(set) var backgroundTasks: [BackgroundTaskInfo] = []
+    @Published public private(set) var tasksState: LoadState = .idle
+    @Published public private(set) var tasksInFlight: Bool = false
+    @Published public private(set) var lastTasksError: String?
+
+    /// 拉取任务列表（活动加已完成，服务端按开始时间倒序）；生命周期与 PiCore 进程一致。
+    public func refreshTasks() async {
+        tasksState = .loading
+        do {
+            let client = try requireClient()
+            backgroundTasks = try await client.tasks()
+            tasksState = .loaded
+        } catch {
+            tasksState = .failed(Self.describe(error))
+        }
+    }
+
+    @discardableResult
+    public func startTask(projectId: String, title: String?, argv: [String]) async -> Bool {
+        guard !tasksInFlight else { return false }
+        tasksInFlight = true
+        lastTasksError = nil
+        defer { tasksInFlight = false }
+        do {
+            let client = try requireClient()
+            _ = try await client.startTask(projectId: projectId, title: title, argv: argv)
+            await refreshTasks()
+            return true
+        } catch {
+            lastTasksError = Self.describe(error)
+            return false
+        }
+    }
+
+    @discardableResult
+    public func cancelTask(taskId: String) async -> Bool {
+        guard !tasksInFlight else { return false }
+        tasksInFlight = true
+        lastTasksError = nil
+        defer { tasksInFlight = false }
+        do {
+            let client = try requireClient()
+            _ = try await client.cancelTask(taskId: taskId)
+            await refreshTasks()
+            return true
+        } catch {
+            lastTasksError = Self.describe(error)
+            return false
+        }
+    }
+
     // MARK: - 工具
 
     public static func describe(_ error: Error) -> String {

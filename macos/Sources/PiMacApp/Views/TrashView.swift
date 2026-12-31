@@ -5,6 +5,7 @@ import SwiftUI
 enum PiMacWindowID {
     static let trash = "trash"
     static let usage = "usage"
+    static let tasks = "tasks"
 }
 
 /// 会话回收站：**只读 + 清理**。

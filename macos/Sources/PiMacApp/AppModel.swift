@@ -16,6 +16,8 @@ public final class AppModel: ObservableObject {
     @Published public private(set) var bootstrapError: String?
     @Published public private(set) var lastError: String?
     @Published public private(set) var serverMode: String = "unknown"
+    /// B5 扩展能力：PiCore 在 hello.ack.capabilities 里声明后，才显示后台任务入口。
+    @Published public private(set) var backgroundTasksAvailable: Bool = false
     @Published public private(set) var serverVersion: String = "—"
     @Published public private(set) var protocolVersion: String = "—"
     @Published public private(set) var isInitialLoadDone = false
@@ -234,6 +236,7 @@ public final class AppModel: ObservableObject {
             serverMode = ack.mode
             serverVersion = ack.serverVersion
             protocolVersion = ack.protocolVersion
+            backgroundTasksAvailable = ack.capabilities["backgroundTasks"] ?? false
 
         case .streamDelta(let delta):
             PiLog.info("分发 delta → SessionStore：messageId=\(delta.messageId) seq=\(delta.seq) kind=\(delta.kind) 现有消息 \(sessions.messages.count) 条", "app")
@@ -1290,6 +1293,58 @@ public final class AppModel: ObservableObject {
 
     public func refreshUsage(days: Int? = nil) async {
         await workspace.refreshUsage(days: days)
+    }
+
+    // MARK: - 后台任务（B5 扩展契约，仅能力声明后可用）
+
+    public func refreshTasks() async {
+        await workspace.refreshTasks()
+    }
+
+    /// 把命令行拆成 argv 后经 PiCore 启动；失败原因写回 toast（不静默吞掉）。
+    @discardableResult
+    public func startBackgroundTask(title: String, command: String) async -> Bool {
+        guard backgroundTasksAvailable else {
+            toast = "服务端未声明后台任务能力。"
+            return false
+        }
+        guard serverMode != "readonly" else {
+            toast = "只读模式下不能启动后台任务。"
+            return false
+        }
+        guard let projectId = workspace.selectedProject?.projectId else {
+            toast = "先选择一个项目再启动后台任务。"
+            return false
+        }
+        let argv: [String]
+        do {
+            argv = try TaskCommandLine.parse(command)
+        } catch {
+            toast = (error as? LocalizedError)?.errorDescription ?? "命令格式有误"
+            return false
+        }
+        guard !argv.isEmpty else {
+            toast = "命令不能为空。"
+            return false
+        }
+        let ok = await workspace.startTask(projectId: projectId, title: title, argv: argv)
+        if ok {
+            toast = "已启动后台任务"
+        } else {
+            toast = workspace.lastTasksError ?? "启动后台任务失败"
+        }
+        return ok
+    }
+
+    @discardableResult
+    public func cancelBackgroundTask(taskId: String) async -> Bool {
+        guard serverMode != "readonly" else {
+            toast = "只读模式下不能取消后台任务。"
+            return false
+        }
+        let ok = await workspace.cancelTask(taskId: taskId)
+        toast = ok ? "已请求取消后台任务" : (workspace.lastTasksError ?? "取消后台任务失败")
+        return ok
     }
 
     /// 导出用量：成功返回 (数据, 文件名)；失败把原因写进 `workspace.usageExportError`。

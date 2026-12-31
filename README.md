@@ -33,6 +33,7 @@
 | 文件浏览 | `GET /api/fs/list`、`/fs/file`、`/fs/excluded` | 单文件上限 2MB（`max_file_bytes`），越界路径拒绝 |
 | Git | `GET /api/git/changes`、`/git/diff`、`/git/worktrees`、`/git/branches`、`/git/log`、`POST /api/git/worktrees/remove`、`POST /api/git/checkout` | diff 行数上限 3000（`max_diff_lines`），git 子命令白名单；`checkout` 支持切换或新建分支，工作区有未提交改动（含未跟踪）时返回 409 `GIT_WORKTREE_DIRTY` 拒绝切换 |
 | 用量汇总 | `GET /api/usage/summary`、`GET /api/usage/export` | 只读聚合会话 jsonl 的 assistant `usage`（不另建存储，`usage.py`）：今日 / 最近 N 天（1–365 天，默认 30）合计、按模型 / 按日拆分、缓存命中率 `cacheRead / (input + cacheRead)`；`export` 输出 CSV / JSON 附件 |
+| 后台任务（B5 扩展） | `GET /api/tasks`、`POST /api/tasks`、`GET /api/tasks/{id}`、`POST /api/tasks/{id}/cancel` + `event:task.updated` | PiCore 本地扩展契约（`tasks.py`，不依赖 pi RPC）：`argv` 数组直传不经 shell、子进程独立进程组、输出保留尾部 64 KiB；取消先 SIGTERM 再 SIGKILL；只读模式拒绝启动/取消；生命周期随 PiCore 进程（重启清空）；UI 入口受 `hello.ack.capabilities.backgroundTasks` 门控 |
 | 命令风险识别 | `GET /api/translate/rules`、`POST /api/translate` | 41 条规则表（`picore/picore/translate/commands.json`），输出风险等级与理由，**不执行命令** |
 | 审计 | `GET /api/audit` | 每条敏感动作写 `logs/audit.log`（JSONL）：时间、argv、发起端、结果 |
 
@@ -43,13 +44,14 @@
 - `PiMacKit`：纯逻辑包（`BridgeClient` / `SessionStore` / `PermissionCenter` / `WorkspaceStore`），不 import SwiftUI，`swift test` 毫秒级反馈。
 - `PiMacApp`：SwiftUI 视图（会话、文件、变更、命令面板、权限卡片、设置面板）。
 - 设置面板（菜单「设置…」/ ⌘,）：API Key 只存钥匙串并推给本机 PiCore、「开机自动启动」走 `SMAppService`，失败或需审批时给提示与 launchd 兜底命令（详见 §5）。
+- 后台任务窗口（菜单「后台任务…」/ ⌘⇧B，仅在 `hello.ack.capabilities.backgroundTasks=true` 时出现）：列出任务状态 / 退出码 / 输出尾，可启动与取消；窗口本身不碰进程，全部经 PiCore `/api/tasks`。
 - 会话回收站窗口（菜单「会话回收站…」/ ⌘⇧T / 侧栏垃圾桶按钮）：只读 + 清理。列出 `_trash` 条目与条目数 / 占用 / 最旧 / 最新，超限时提示超的是哪一项；清理链是「预览（`dryRun`，磁盘无变化）→ 二次确认 → 确认清理」，拿不到预览结果时真删按钮保持禁用。
 - 断线重连按 `messageId → 最大 seq` 维护台账，`stream.resend` 按 seq 升序重建正文，避免重复拼接与丢前缀。
 
 ### Web PWA（`web/`）
 
 - React + Vite，零依赖 Markdown 渲染（零 KaTeX、零 WebView），`web/src/bridge/client.ts` 复用同一份 WS 协议。
-- 界面：连接页（`ConnectScreen`）、对话流（`ChatView` / `Composer`）、会话抽屉、文件、用量面板、会话回收站面板（`TrashScreen`）、权限卡片、只读模式横幅；模型选择在 `hooks/useModel.ts`，网络错误统一在 `state/model.ts` 归一化。
+- 界面：连接页（`ConnectScreen`）、对话流（`ChatView` / `Composer`）、会话抽屉、文件、用量面板、会话回收站面板（`TrashScreen`）、后台任务面板（`TasksScreen`，受 `capabilities.backgroundTasks` 门控）、权限卡片、只读模式横幅；模型选择在 `hooks/useModel.ts`，网络错误统一在 `state/model.ts` 归一化。
 - 单测在 `web/tests/`（Vitest + Testing Library，jsdom 环境，10 个文件 140 个用例）：断线台账按 seq 重建、Markdown 与链接安全、协议样例、权限卡片、输入框（含 steer 追加 / 模型思考 / Plan / 重试 / 上下文预警）与用量格式化。
 - 可装成 PWA：`public/manifest.webmanifest` + `public/sw.js`，构建产物既可自己 `npm run dev`，也可由 picore 静态托管（`bash deploy/sync_pwa.sh` 同步到 `picore/picore/static/` 后重启后端，手机用 `http://<Mac局域网IP>:8787/` 打开）。注意 PWA 的 service worker 只在安全上下文（HTTPS 或 localhost）注册，手机经局域网 http 访问时页面可用、离线壳不生效，需要完整 PWA 能力得走 HTTPS 入口。
 
@@ -59,7 +61,7 @@
 
 以下都是**已知且有意保留**的边界，不要当 bug 提：
 
-1. **后台任务 / 长任务不在 v1 范围（扩展可用）**。`picore` 只实现了 prompt / steer / abort / get_messages / new_session / switch_session / compact / extension_ui_response（见 `picore/picore/rpc/commands.py`），没有后台任务命令与事件。该能力属于后续扩展，v1 不承诺。同理，会话删除只是移入 `_trash`，物理清理由 `POST /api/sessions-trash/collect` 手动触发（默认 `dryRun` 可先预览），没有定时任务、不会自动清理；macOS 端提供「会话回收站」窗口（`⌘⇧T`，见「macOS 原生壳」），Web 端顶栏 🗑 按钮打开同款回收站面板（`TrashScreen`），两端都是预览 → 二次确认 → 清理这条授权链；超过 30 天 / 500 条 / 512 MiB 时只把 `stats.overLimit` 置真，不会自动删。
+1. **后台任务是 PiCore 本地扩展契约，不是 pi RPC 能力**。真实 pi 1.x 仍只有 prompt / steer / abort / get_messages / new_session / switch_session / compact / extension_ui_response（见 `picore/picore/rpc/commands.py`），所以后台任务由 `picore/picore/tasks.py` 直接管理子进程并经 `/api/tasks` + `event:task.updated` 暴露：`argv` 直传不经 shell、输出只保留尾部 64 KiB、任务列表为内存态（PiCore 重启即清空、不续跑），UI 入口只在 `capabilities.backgroundTasks` 为真时出现。同理，会话删除只是移入 `_trash`，物理清理由 `POST /api/sessions-trash/collect` 手动触发（默认 `dryRun` 可先预览），没有定时任务、不会自动清理；macOS 端提供「会话回收站」窗口（`⌘⇧T`，见「macOS 原生壳」），Web 端顶栏 🗑 按钮打开同款回收站面板（`TrashScreen`），两端都是预览 → 二次确认 → 清理这条授权链；超过 30 天 / 500 条 / 512 MiB 时只把 `stats.overLimit` 置真，不会自动删。
 2. **`pi` 需自行安装，本项目不附带也不分发它**。PiMac 在运行期以 `pi --mode rpc` 调用你本机已安装的 `pi`，仓库内只有纯 Python 的协议模拟器 `picore/fake_pi/`。`pi` 的使用与许可以其上游为准（见 [docs/DEPENDENCIES.md](./docs/DEPENDENCIES.md) §6）。真实 `pi` 已两次实测（0.74 首测，据此修正了就绪握手、`prompt` / `steer` 字段名、turn 收尾与增量外形；1.10.0 复测通过），但**这两次都是本机手工跑的，不在每次提交的自动门禁里**：日常 `bash scripts/check-all.sh` 全部跑在 `picore/fake_pi/fake_pi.py`（模拟器，可用 `FAKE_PI_MODE` 注入 crash / no_ready / garbage / hang_turn / flood / exit_mid_turn）上，验证的是「我们对 pi 的理解」，不是「pi 的真实行为」。真机回归有三条路径：① `PIMAC_REAL_PI_BIN=/path/to/pi .venv/bin/python -m pytest tests/test_real_pi.py`（覆盖握手 / prompt 流式 / get_messages / 权限往返）；② 打 tag 前跑 `bash scripts/gate-release.sh`，它会自动探测本机 `pi` 并跑回归，探测不到就明确 SKIP 而不是假装通过；③ `.github/workflows/real-pi.yml`（每周定时 + 手动触发，需配 `PI_PROVIDER_API_KEY` secret，会产生模型调用费用）。换 pi 版本或首次接入其他机器时，仍须按 `docs/PI_RPC.md` §6 逐项核对。
 3. **数学公式不渲染**。`$...$` / `$$...$$` 一律降级为等宽纯文本（macOS `ChatModels.swift` 的 `MarkdownLite`、`ConversationView.swift` 的 `segmentView`，Web `markdown.tsx`），不引入 KaTeX。
 4. **不提供正式签名 / 公证 / DMG**。`deploy/make_app_bundle.sh` 可产出本机可双击运行的 `PiMac.app`，但只能用 ad-hoc 签名（`codesign --force --deep -s -`）；本机 `security find-identity -v -p codesigning` 为 0 个有效身份，因此**无法做开发者签名、notarytool 公证与票据装订**，产物不能分发给其他机器。DMG 打包仍是待完成项。别人下载后会被 Gatekeeper 拦截，三种实际使用方式与补齐正式分发的步骤见 [docs/DISTRIBUTION.md](./docs/DISTRIBUTION.md)。
@@ -100,13 +102,13 @@
 四条真实验收命令，均在仓库根目录下执行：
 
 ```bash
-# 1) Python 核心（444 个用例：440 通过 + 4 跳过；跳过的 4 个是需要真 pi 的 test_real_pi）
+# 1) Python 核心（451 个用例：447 通过 + 4 跳过；跳过的 4 个是需要真 pi 的 test_real_pi）
 cd picore && .venv/bin/python -m pytest -p no:cacheprovider
 
-# 2) macOS 客户端（125 个用例）
+# 2) macOS 客户端（133 个用例）
 cd macos && swift test
 
-# 3) Web 单测（29 个测试文件、437 个用例）
+# 3) Web 单测（32 个测试文件、463 个用例）
 cd web && npm test
 
 # 4) Web 端到端冒烟（需 Chrome；PATH 前置 Homebrew 以规避系统 node 的 hardened runtime）
@@ -115,12 +117,12 @@ cd web && PATH=/opt/homebrew/bin:$PATH node scripts/e2e-smoke.mjs
 
 补充：
 
-- 三端一起跑：`bash scripts/check-all.sh`，依次是版本号一致性（`check-version.mjs`，真源是 `picore/picore/__init__.py`）→ 架构约束（`check-arch.mjs --strict`）→ 协议样例未漂移（`gen-protocol-fixtures.mjs --check`）→ 协议事件名 ↔ 三端实现（`check-event-coverage.mjs --self-test`）→ 文档引用（`check-doc-refs.mjs --self-test`，含 49 份文档、118 处符号引用）→ 基线只减不增（`check-baseline-growth.mjs`）→ 重复代码报告（`check-dup.mjs --report-only`）→ semgrep 安全规则（只拦 ERROR 级；未安装 semgrep 时该步 rc=1）→ pytest → `swift build` + `swift test` → `tsc --noEmit` → `vitest run` → 覆盖率基线判定（`web/scripts/coverage-baseline.mjs --check`，相对 `web/coverage-baseline.json` 回退即失败）。
+- 三端一起跑：`bash scripts/check-all.sh`，依次是版本号一致性（`check-version.mjs`，真源是 `picore/picore/__init__.py`）→ 架构约束（`check-arch.mjs --strict`）→ 协议样例未漂移（`gen-protocol-fixtures.mjs --check`）→ 协议事件名 ↔ 三端实现（`check-event-coverage.mjs --self-test`）→ 文档引用（`check-doc-refs.mjs --self-test`，含 49 份文档、120 处符号引用）→ 基线只减不增（`check-baseline-growth.mjs`）→ 重复代码报告（`check-dup.mjs --report-only`）→ semgrep 安全规则（只拦 ERROR 级；未安装 semgrep 时该步 rc=1）→ pytest → `swift build` + `swift test` → `tsc --noEmit` → `vitest run` → 覆盖率基线判定（`web/scripts/coverage-baseline.mjs --check`，相对 `web/coverage-baseline.json` 回退即失败）。
 - 发版前门禁：`bash scripts/gate-release.sh`，比 `check-all.sh` 多三件事——工作树必须干净、`v<版本>` 不能已存在、真机 pi 回归（探测不到 pi 会明确 SKIP 并让 rc=1，不会假装通过）+ 打包自检。打 tag 前跑这一条就够。
 - 验收探针：`picore/.venv/bin/python scripts/acceptance-probe.py --md 2>/dev/null` 输出一份量化报告（环境快照、冷启动握手耗时、N 项目并发 RSS、端口冲突时的报错质量），把 `docs/HUMAN-ACCEPTANCE.md` 里能自动化的那几项变成可重复测量；它用 `fake_pi` 起子进程，所以 RSS 代表 PiMac 包装层开销，不含模型推理。
 - 打包 `PiMac.app`：`bash deploy/make_app_bundle.sh`（组装 + `plutil -lint` + ad-hoc 签名，末尾打印绝对路径），细节见 §5.3。
 - Web 冒烟可单跑场景：`node scripts/e2e-smoke.mjs --only pair` / `--only reconnect` / `--only readonly` / `--only rw`；工作目录默认 `${TMPDIR}/pimac-web-e2e`，产物默认 `${WORK}/artifacts`。
-- 最近一次实测（2027-01-01）：pytest `440 passed, 4 skipped`；`swift test` `Executed 125 tests, 0 failures`；`vitest run` `437 passed (29 files)`；真机 pi 回归 `3 passed, 1 skipped`（pi 1.10.0）；`node scripts/check-arch.mjs --diff`、`check-baseline-growth.mjs`、`check-doc-refs.mjs`、`check-version.mjs`、`gen-protocol-fixtures.mjs --check`、`check-event-coverage.mjs` 全绿。
+- 最近一次实测（2027-01-01）：pytest `447 passed, 4 skipped`；`swift test` `Executed 133 tests, 0 failures`；`vitest run` `463 passed (32 files)`；真机 pi 回归 `3 passed, 1 skipped`（pi 1.10.0）；`node scripts/check-arch.mjs --diff`、`check-baseline-growth.mjs`、`check-doc-refs.mjs`、`check-version.mjs`、`gen-protocol-fixtures.mjs --check`、`check-event-coverage.mjs` 全绿。
 
 ---
 

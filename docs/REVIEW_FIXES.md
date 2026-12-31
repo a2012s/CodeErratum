@@ -17,7 +17,7 @@
 | B2 | 协议必须有字段级定义，不能只有散文描述 | 已落地 | `protocol/bridge.schema.json`；`docs/PROTOCOL.md`；`picore/tests/test_schema.py` |
 | B3 | pi 进程启动方式必须固定并写进规范，异常有明确错误码 | 已落地 | `picore/picore/config.py:136,142,145,154`；`picore/picore/rpc/process.py:50,111,124`；`picore/picore/rpc/supervisor.py:357` |
 | B4 | 未经真实 pi 验证的 RPC 必须标注并给出降级策略 | 已落地 | `docs/PI_RPC.md` §1–§6 |
-| B5 | 后台任务能力必须标注为「扩展可用」，不得当作 v1 能力 | **未落地** | 全仓无后台任务相关 RPC 命令构造与事件消费 |
+| B5 | 后台任务能力必须标注为「扩展可用」，不得当作 v1 能力 | **已落地（扩展契约）** | PiCore 本地后台任务 + `backgroundTasks` 能力门控，不依赖 pi RPC；详见 §2 B5 |
 | B6 | 数学公式不得引入重型渲染，KaTeX 需降级为等宽 | 已落地 | `macos/Sources/PiMacKit/Model/ChatModels.swift:183`；`macos/Sources/PiMacApp/Views/ConversationView.swift:271`；`web/src/lib/markdown.tsx:2,9` |
 | B7 | 常驻与系统集成：launchd 常驻须用 `KeepAlive.SuccessfulExit=false`，优先 SMAppService | 已落地（SMAppService 优先 + plist 兜底） | `macos/Sources/PiMacApp/Support/LoginItemController.swift:54,58`；`macos/Sources/PiMacApp/Views/SettingsView.swift:167`；`deploy/dev.pimac.core.plist`；`deploy/make_app_bundle.sh:167,220` |
 | B8 | API Key 只存 Keychain 引用，状态文件不得落明文，注入必须受限 | 已落地 | `picore/picore/secrets.py:72,120,157`；`picore/picore/api/http.py:371,382,389`；`picore/picore/rpc/supervisor.py:119`；`macos/Sources/PiMacKit/Support/KeychainStore.swift:170,184`；`macos/Sources/PiMacApp/Views/SettingsView.swift:167` |
@@ -70,11 +70,16 @@
 
 `docs/PI_RPC.md`（182 行）包含：§1 命令核对表、§2 事件核对表、§3 未验证项与降级策略、§4 `fake_pi` 覆盖范围、§6 真机接入核对清单。核心事实：本机 `which pi` 无输出，真实 pi 二进制不可用，全部结论来自 `picore/fake_pi/fake_pi.py` 模拟器；文档明确标注这批结论未经真实 pi 1.x 实测。
 
-### B5 后台任务（未落地）
+### B5 后台任务（已落地：PiCore 本地扩展契约）
 
 评审要求：后台任务/长任务能力若未纳入 v1，必须标注为「扩展可用」，不得出现在 v1 承诺里。
 
-仓库现状：`picore/picore/rpc/commands.py` 的命令构造仅覆盖 `prompt` / `steer` / `abort` / `get_messages` / `new_session` / `switch_session` / `compact` / `extension_ui_response`（`:28`–`:62`），事件集合 `EVENT_TYPES`（`:72`）中无后台任务类型；`picore` 全仓除权限卡片相关的 `extension_ui_request` 外，无后台任务命令构造与事件消费。
+仓库现状：真实 pi 1.x 的 RPC 仍没有后台任务命令与事件（`picore/picore/rpc/commands.py` 保持 8 条命令不变），因此把契约落在 PiCore 侧，并以能力字段门控 UI：
+
+- `picore/picore/tasks.py` 的 `BackgroundTaskManager`：项目级后台任务，`argv` 数组直传不经 shell、子进程独立会话组、输出保留 64 KiB 尾部环形缓冲；取消按进程组先 SIGTERM 再 SIGKILL；PiCore 退出时统一取消运行中任务；生命周期跟随 PiCore 进程（不写 state.json，重启清空）。
+- HTTP：`GET /api/tasks`、`POST /api/tasks`、`GET /api/tasks/{id}`、`POST /api/tasks/{id}/cancel`（只读模式拒绝写操作；写审计 `task.start` / `task.cancel` / `task.finish`）。
+- 事件：状态变化广播 `event:task.updated`（payload 带截断输出尾），schema 事件枚举已登记。
+- 能力门控：`hello.ack.capabilities.backgroundTasks` 为真时，Web 顶栏与 macOS 菜单才显示后台任务入口（Web `TasksScreen`、macOS `TasksWindowView`，⌘⇧B）。
 
 结论：既能满足「不承诺」的语义，但**没有形成显式标注**——`README.md` 与 `docs/PROTOCOL.md` 均未把该能力写为「扩展可用」。故本项按「未落地」记录，本次在 `README.md` §2「不能做什么」中补上该标注。
 

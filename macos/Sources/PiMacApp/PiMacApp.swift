@@ -55,6 +55,14 @@ struct PiMacMain: App {
                     openWindow(id: PiMacWindowID.usage)
                 }
                 .keyboardShortcut("u", modifiers: [.command, .shift])
+
+                // B5：后台任务入口只在服务端 hello.ack 声明 backgroundTasks 能力后出现。
+                if model.backgroundTasksAvailable {
+                    Button("后台任务…") {
+                        openWindow(id: PiMacWindowID.tasks)
+                    }
+                    .keyboardShortcut("b", modifiers: [.command, .shift])
+                }
             }
 
             CommandGroup(after: .appSettings) {
@@ -78,5 +86,12 @@ struct PiMacMain: App {
                 .environmentObject(model)
         }
         .defaultSize(width: 760, height: 640)
+
+        // 后台任务：独立窗口（B5 扩展契约，菜单入口受能力字段门控）。
+        Window("后台任务", id: PiMacWindowID.tasks) {
+            TasksWindowView()
+                .environmentObject(model)
+        }
+        .defaultSize(width: 780, height: 600)
     }
 }
