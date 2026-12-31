@@ -38,7 +38,7 @@ jobs:
       - name: 协议事件名 ↔ 三端实现
         run: node scripts/check-event-coverage.mjs --self-test >/dev/null && node scripts/check-event-coverage.mjs
       - name: 文档引用（符号名 + 规则自检）
-        run: node scripts/check-doc-refs.mjs --self-test
+        run: node scripts/check-doc-refs.mjs --self-test >/dev/null && node scripts/check-doc-refs.mjs
       - run: node scripts/check-baseline-growth.mjs
       - run: node scripts/check-dup.mjs --report-only
 
@@ -85,11 +85,12 @@ jobs:
         run: node scripts/gen-protocol-fixtures.mjs --check
       - run: cd web && npm ci
       - run: cd web && npx tsc --noEmit
-      - run: cd web && npx vitest run
       # 覆盖率判定：水位存 web/coverage-baseline.json，只拦"相对基线明显回退"
       # （整体 0.3 个百分点、单组件 1.0）。不写 istanbul 硬阈值——写死一个数字
       # 只会被顺手调低，改动没有 diff 可 review。
-      - name: 覆盖率（生成报告 + 基线判定）
+      # 只跑这一次带 --coverage 的：它本身就会执行全部用例，再单跑一遍
+      # 无覆盖率的 vitest 等于把同一套测试跑两次，白等一倍时间。
+      - name: 单测 + 覆盖率（生成报告）
         run: cd web && npx vitest run --coverage
       - name: 覆盖率基线比对
         run: node web/scripts/coverage-baseline.mjs --check
