@@ -57,6 +57,7 @@
 
 - `picore/tests/test_port_conflict.py` 新增 4 例：`port_available` 对空闲/占用端口的判定（含 TIME_WAIT 不误报）、端口被占时 `main()` 返回 3 且日志中文说清「被占 + 怎么办」、**关键回归：不得出现「启动中」**、有实例锁时走锁分支（退出码 2）且不误报成端口问题。日志断言用 `caplog` 而非读 `picore.log`——`configure_logging` 走 `basicConfig`，pytest 已给 root logger 装了 handler 时它是 no-op，文件里什么都不会有。
 - 计数更新：pytest `432 passed / 4 skipped`、macOS `Executed 101 tests, 0 failures`、Web `373 passed (23 files)`；真机 pi 回归 `3 passed, 1 skipped`（pi 1.10.0）。
+- 新增 `macos/Tests/PiMacKitTests/WebSocketOpenCenterTests.swift`（7 例）与 `BridgeEventsTests.swift`（10 例）：握手闸门的三条出路（didOpen 放行、超时 `WS_OPEN_TIMEOUT`、`didClose`/`detach` 抛 `WS_CLOSED`）与「回调先于等待者」反向时序；`ConnectionState` 的 `isReady` / `isReadOnly`（只认精确的 `readonly`，大小写与空格不算）/ 文案逐 case；`BackoffPolicy` 的抖动上下界、0.05 下限、`attempt<1` 视作第一次、默认值。用真实 `URLSessionWebSocketTask`（不 resume、不发请求）拿 taskIdentifier 再驱动 delegate 回调，不需要 PiCore 在跑。反向自检：把 `WS_CLOSED` 改成 `WS_CLOSE`、把 `mode == "readonly"` 改成 `lowercased() == "readonly"`，对应两条用例各红一次后还原。计数更新：macOS `Executed 118 tests, 0 failures`；`node scripts/check-test-gap.mjs` 缺口 9 → 0（另 7 个在豁免表）。
 
 ## [0.4.3] - 2026-12-21
 

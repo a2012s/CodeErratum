@@ -37,7 +37,7 @@ semgrep --config semgrep/pi-guard.yml --severity ERROR --error --quiet   # 安�
 
 ```bash
 cd picore && .venv/bin/python -m pytest -q          # 432 个用例（428 passed + 4 skipped），全绿
-cd macos && swift build && swift test               # 101 个用例
+cd macos && swift build && swift test               # 118 个用例
 cd web && npx tsc --noEmit && npx vitest run        # 373 个单测 / 23 个文件
 ```
 
@@ -61,9 +61,9 @@ cd web && npx tsc --noEmit && npx vitest run        # 373 个单测 / 23 个文�
 
 ## 已知缺口（不要假装有覆盖）
 
-- **Swift 侧 2 个源文件没有直接单测**：`node scripts/check-test-gap.mjs` 现在只报 `WebSocketOpenCenter`（137 行）与 `BridgeEvents`（113 行），两者都带状态机（断线按 `lastSeq` 续传、事件分派与乱序）。其余 7 个已进 `scripts/test-gap-allow.json` 并写明「谁替它验的」。数量以实跑为准，别把这里当常数；口径见 `docs/AI_QUALITY_RULES.md` §2。
+- **测试缺口当前为 0**：`node scripts/check-test-gap.mjs` 报 0 个未覆盖源文件——`WebSocketOpenCenter`（握手闸门三条出路）与 `BridgeEvents`（连接态文案、退避抖动边界）已补直接测试共 17 例；另 7 个纯数据模型/薄封装在 `scripts/test-gap-allow.json` 里写明「谁替它验的」。数量以实跑为准，别把这里当常数；口径见 `docs/AI_QUALITY_RULES.md` §2。
 - **Web 组件覆盖仍不厚**：`web/tests/` 23 个文件 373 个用例，`lib/` 与 `state/` 的纯逻辑已较密，UI 层 8 个文件覆盖首屏、聊天渲染、连接表单、文件/改动/检查点/工作树四页签、会话抽屉与行内 Markdown；但 sheet 内二级交互仍有盲区，且只出覆盖率报告、不设 thresholds 门槛。
-- **Swift 侧只有 `swift test`（101 个用例）+ 架构检查**：没有 semgrep 规则（semgrep 对 Swift 支持差）。视图层行为（含侧栏右键菜单、各类 sheet）靠人工点击验证，没有 UI 自动化。
+- **Swift 侧只有 `swift test`（118 个用例）+ 架构检查**：没有 semgrep 规则（semgrep 对 Swift 支持差）。视图层行为（含侧栏右键菜单、各类 sheet）靠人工点击验证，没有 UI 自动化。
 - **协议一致性只是单侧报警**：`schema ↔ fixtures` 有硬门禁（`scripts/gen-protocol-fixtures.mjs --check`，CI 与 `check-all.sh` 都跑）；但 `schema ↔ 三端实现` 仍靠 Python 侧 `test_schema.py` / `test_schema_fixtures.py`，没有"三端对同一 fixture 输出逐字段一致"的交叉断言。
 - **pi 真机覆盖有限**：`picore/tests/test_real_pi.py` 默认 skip（需 `PIMAC_REAL_PI_BIN`）。0.3.1 用 pi 0.74 联调过主链路（就绪、`prompt`/`steer`、增量、turn 收尾），其余命令与事件仍只有 `fake_pi` 一条证据链，逐项状态见 `docs/PI_RPC.md` 的 ✅ / ⚠️ 标注。
 - **pi 版本门禁未落地**：`PI_VERSION_UNSUPPORTED` 只有错误码与 schema 枚举，**没有抛出点**；版本不匹配只展示不拦截。
