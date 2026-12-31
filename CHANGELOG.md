@@ -35,7 +35,7 @@
 
 ### 修复
 
-- **PROBE_MARKER_A**：并发写者探测用，测完立即删除。
+- **`gate-release.sh` 的打包步骤会把版本改脏**：`deploy/make_app_bundle.sh` 默认把 `__init__.py` 的 patch +1 写回（它的正常语义是「打一次包就是一次发版」）。发版门禁里直接调它，等于刚校验完版本一致性就把源文件改成下一个版本——门禁放行，但产物与源文件、与将要打的 tag 三者不一致。改为显式 `--version "$VERSION"`。
 - **端口被占时的启动行为不可读**：`picore/picore/__main__.py` 新增 `port_available()`，在打印「PiCore ... 启动中」**之前**预检端口；被占时输出中文「端口 127.0.0.1:NNNN 已被占用，PiCore 没有启动。通常是因为已经有一个 PiMac 在跑；先退出它，或用 --port 换一个端口。」并返回 3。此前 uvicorn 的 startup 只吐一行 `[Errno 48] address already in use`，而上一行日志已宣称"启动中"，用户看到的顺序是「启动中 → 英文 errno → 进程没了」。单实例锁兜不住这条：它锁的是 `base_dir`，换 base_dir / `--no-lock` / 锁残留都到不了锁那一步。预检带 `SO_REUSEADDR`，与 uvicorn/asyncio 的判定对齐，避免上一个实例刚退出时误报。
 
 ### 新增
