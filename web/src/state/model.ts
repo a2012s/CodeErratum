@@ -33,6 +33,8 @@ import {
   fetchSessionExport,
   fetchSessionRename,
   fetchSessions,
+  fetchTrash,
+  fetchTrashCollect,
   fetchTranscript,
   fetchUsageExport,
   fetchUsageSummary,
@@ -52,9 +54,17 @@ import {
   type GitDiff,
   type InboxPayload,
   type PairNewPayload,
+  type TrashCollectResult,
+  type TrashEntry,
+  type TrashStats,
   type UsageSummary,
   type WorktreeInfo,
 } from '../lib/http';
+import {
+  isTrashPreview,
+  trashHasCandidates,
+  trashRemovedCount,
+} from '../lib/trash';
 import type {
   HelloAck,
   ModelOption,
@@ -185,6 +195,17 @@ export interface AppState {
   usage: UsageSummary | null;
   usageLoading: boolean;
   usageError: string | null;
+  /** 会话回收站（`_trash`：只读 + 预览清理 + 真删） */
+  trashOpen: boolean;
+  trashItems: TrashEntry[];
+  trashStats: TrashStats | null;
+  trashLoading: boolean;
+  trashError: string | null;
+  /** 最近一次「预览清理」（dryRun=true）的结果：真删按钮的解锁凭据 */
+  trashPreview: TrashCollectResult | null;
+  /** 最近一次真删的结果（重置预览 / 切项目 / 刷新列表时清空） */
+  trashLastCollect: TrashCollectResult | null;
+  trashInFlight: boolean;
   pair: PairRuntimeState;
   /** 运行态快照（模型 / 思考等级 / Plan 模式） */
   sessionState: SessionStateFrame | null;
@@ -253,6 +274,14 @@ const initialState: AppState = {
   usage: null,
   usageLoading: false,
   usageError: null,
+  trashOpen: false,
+  trashItems: [],
+  trashStats: null,
+  trashLoading: false,
+  trashError: null,
+  trashPreview: null,
+  trashLastCollect: null,
+  trashInFlight: false,
   pair: { phase: 'idle', message: '' },
   sessionState: null,
   availableModels: [],
@@ -1916,6 +1945,95 @@ export class AppModel {
       return true;
     } catch (error) {
       this.toast('error', `导出失败：${describeError(error)}`);
+      return false;
+    }
+  }
+
+  // ---- 会话回收站（`_trash`：只读 + 预览清理 + 二次确认真删） ---------------
+
+  openTrash(): void {
+    this.patch({ trashOpen: true, trashPreview: null, trashLastCollect: null, trashError: null });
+    void this.loadTrash();
+  }
+
+  closeTrash(): void {
+    this.patch({ trashOpen: false });
+  }
+
+  /** 读回收站条目与统计；最新放入的排前面（与 macOS 一致）。 */
+  async loadTrash(): Promise<void> {
+    const connection = this.state.connection;
+    if (!connection) return;
+    this.patch({ trashLoading: true, trashError: null });
+    try {
+      const payload = await fetchTrash(connection);
+      const items = [...(payload.items ?? [])].sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
+      this.patch({
+        trashItems: items,
+        trashStats: payload.stats ?? null,
+        trashLoading: false,
+        trashPreview: null,
+      });
+    } catch (error) {
+      this.patch({ trashLoading: false, trashError: describeError(error) });
+    }
+  }
+
+  /** 预览清理（dryRun=true）：只算「会删掉哪些」，磁盘无变化；成功后解锁确认清理。 */
+  async previewTrashCollect(): Promise<boolean> {
+    const connection = this.state.connection;
+    if (!connection) return false;
+    if (this.state.readonly) {
+      this.toast('error', '只读模式下不能清理回收站。');
+      return false;
+    }
+    this.patch({ trashInFlight: true, trashError: null, trashLastCollect: null });
+    try {
+      const result = await fetchTrashCollect(connection, { dryRun: true });
+      this.patch({
+        trashInFlight: false,
+        trashPreview: result,
+        trashStats: result.stats ?? this.state.trashStats,
+      });
+      return true;
+    } catch (error) {
+      const message = describeError(error);
+      this.patch({ trashInFlight: false, trashError: message, trashPreview: null });
+      this.toast('error', `预览清理失败：${message}`);
+      return false;
+    }
+  }
+
+  /** 真删（dryRun=false）：必须先有带可删条目的预览结果，否则不发请求。 */
+  async collectTrash(): Promise<boolean> {
+    const connection = this.state.connection;
+    if (!connection) return false;
+    if (this.state.readonly) {
+      this.toast('error', '只读模式下不能清理回收站。');
+      return false;
+    }
+    const preview = this.state.trashPreview;
+    if (!preview || !trashHasCandidates(preview)) {
+      this.toast('error', '先做一次预览清理，确认要删的条目。');
+      return false;
+    }
+    this.patch({ trashInFlight: true, trashError: null, trashLastCollect: null });
+    try {
+      const result = await fetchTrashCollect(connection, { dryRun: false });
+      this.patch({
+        trashInFlight: false,
+        trashLastCollect: result,
+        trashPreview: null,
+        trashStats: result.stats ?? this.state.trashStats,
+      });
+      await this.loadTrash();
+      const removed = trashRemovedCount(result);
+      this.toast('info', isTrashPreview(result) ? '已提交清理请求' : `已清理 ${removed} 条回收站条目`);
+      return true;
+    } catch (error) {
+      const message = describeError(error);
+      this.patch({ trashInFlight: false, trashError: message });
+      this.toast('error', `清理失败：${message}`);
       return false;
     }
   }

@@ -8,8 +8,10 @@
 import { httpUrl, type Connection } from './connection';
 import type { ProjectInfo, SessionSummary, TranscriptEntry } from '../protocol';
 import type { UsageSummary } from './usage';
+import type { TrashCollectResult, TrashPayload } from './trash';
 
 export type { UsageDayRow, UsageModelRow, UsageSummary, UsageTotals } from './usage';
+export type { TrashCollectResult, TrashEntry, TrashLimits, TrashPayload, TrashStats } from './trash';
 
 export class ApiError extends Error {
   readonly code: string;
@@ -552,4 +554,21 @@ export async function fetchUsageExport(
     url: URL.createObjectURL(await response.blob()),
     filename: match?.[1] ?? `pimac-usage.${format}`,
   };
+}
+
+// ---- 会话回收站（`_trash`：只读 + 清理）---------------------------------
+
+export async function fetchTrash(connection: Connection): Promise<TrashPayload> {
+  return requestJson<TrashPayload>(connection, '/api/sessions-trash');
+}
+
+/** GC：默认 dryRun=true 只预览；`dryRun:false` 才真删（调用方须先预览并二次确认）。 */
+export async function fetchTrashCollect(
+  connection: Connection,
+  body: { dryRun: boolean },
+): Promise<TrashCollectResult> {
+  return requestJson<TrashCollectResult>(connection, '/api/sessions-trash/collect', {
+    method: 'POST',
+    body,
+  });
 }

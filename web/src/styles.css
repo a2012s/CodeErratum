@@ -1381,6 +1381,66 @@ pre.block.dim {
   min-width: 0;
 }
 
+/* ---------- 会话回收站 ---------- */
+
+.trash-stats {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 16px;
+  margin: 4px 0 12px;
+}
+
+.trash-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.trash-stat-value {
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.trash-limits {
+  margin-left: auto;
+}
+
+.trash-row .file-row + .file-row {
+  margin-top: 2px;
+}
+
+.trash-result {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 10px;
+  padding: 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  font-size: 12.5px;
+}
+
+.trash-result.preview {
+  background: rgba(59, 130, 246, 0.12);
+}
+
+.trash-result.done {
+  background: rgba(34, 197, 94, 0.12);
+}
+
+.trash-result span {
+  color: var(--dim);
+}
+
+.trash-confirm {
+  margin-top: 10px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+}
+
 /* ---------- 提示条 ---------- */
 
 .toast {

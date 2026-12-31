@@ -4,6 +4,7 @@ import { Composer } from './components/Composer';
 import { ConnectScreen } from './components/ConnectScreen';
 import { FilesScreen } from './components/FilesScreen';
 import { SessionDrawer } from './components/SessionDrawer';
+import { TrashScreen } from './components/TrashScreen';
 import { UsageScreen } from './components/UsageScreen';
 import { appModel } from './state/model';
 import { useModel } from './hooks/useModel';
@@ -70,6 +71,16 @@ export function App(): ReactElement {
         >
           📊
         </button>
+        <button
+          type="button"
+          className="icon-btn"
+          aria-label="回收站"
+          title="会话回收站（预览 → 确认清理 _trash）"
+          data-testid="pi-trash"
+          onClick={() => appModel.openTrash()}
+        >
+          🗑
+        </button>
         <button type="button" className="icon-btn" aria-label="断开" data-testid="pi-disconnect" onClick={() => appModel.disconnect()}>
           ⏻
         </button>
@@ -113,6 +124,7 @@ export function App(): ReactElement {
       <SessionDrawer />
       <FilesScreen />
       <UsageScreen />
+      <TrashScreen />
 
       {state.toast ? (
         <button type="button" className={`toast ${state.toast.kind}`} onClick={() => appModel.dismissToast()}>
