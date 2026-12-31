@@ -1,14 +1,3 @@
----
-AIGC:
-    Label: "1"
-    ContentProducer: 001191440300708461136T1XGW3
-    ProduceID: 52d7cbed3339caa07e492f0e7eefab0d_48758e68ed7111f1961f525400f8a581
-    ReservedCode1: MQ3Lku4Qj2YzclMOaOxpFf6dgoxDPP2o6SxctlGqP/bpLsIxjTUeVfx+giPFwkJPW/8oLesJZVJ2cog6vfyS6GEUcfJ/78MypP/jj1jauf6NMtf3MpzBc8sGnp0xjsXNErKmwqVyo0YqKSzCpsZ+Qt/l4vMRbpV2qM4CnhAUaBZvGZ/I5yWkaN9J+is=
-    ContentPropagator: 001191440300708461136T1XGW3
-    PropagateID: 52d7cbed3339caa07e492f0e7eefab0d_48758e68ed7111f1961f525400f8a581
-    ReservedCode2: MQ3Lku4Qj2YzclMOaOxpFf6dgoxDPP2o6SxctlGqP/bpLsIxjTUeVfx+giPFwkJPW/8oLesJZVJ2cog6vfyS6GEUcfJ/78MypP/jj1jauf6NMtf3MpzBc8sGnp0xjsXNErKmwqVyo0YqKSzCpsZ+Qt/l4vMRbpV2qM4CnhAUaBZvGZ/I5yWkaN9J+is=
----
-
 # 人类验收清单（HUMAN-ACCEPTANCE）
 
 > 基线：`ee46ab8`　生成日期：2026-12-01
@@ -47,13 +36,25 @@ AIGC:
 可以因此被替代签字**——连 CT-04 也还差"真实项目各发一轮时的 CPU 曲线"那一半；而"另一台机器试
 `/pair/claim`""lldb 读内存"这类，本质上只有人能回答。探针的价值在于：人做判定时不必再手工采样。
 
+### 0.2 当前实测基线（2027-01-01，macOS 27.3 / pi 1.10.0）
+
+| 项 | 实测值 | 复现命令 |
+|---|---|---|
+| 冷启动到 ready | 中位数 75.3 ms（68.2–83.1 ms，n=3） | `picore/.venv/bin/python scripts/acceptance-probe.py --md` |
+| 3 项目并发启动 | 全部启动 404.5 ms；单进程 RSS 15.7 / 15.9 / 15.7 MB；合计 47.3 MB | 同上 |
+| 端口冲突报错质量 | 退出码 3，中文说清「被占 + 怎么办」，无「启动中」误导日志 | 同上 |
+| 真 pi 契约两臂 | 2 passed（`reaches_ready` / `get_messages`），pi 1.10.0 | `PIMAC_REAL_PI_BIN=$(which pi) picore/.venv/bin/python -m pytest -o addopts="" -q picore/tests/test_real_pi.py -k "reaches_ready or get_messages"` |
+| quality 门禁（GitHub 真跑） | 提交 `fe6faee` 五个 job 全 success：gates / semgrep / picore / swift / web | Actions run 52996023547 |
+
+这组数字只代表"那台机器、那次运行"。换机器或换 `pi` 版本都要重跑，判定标准仍由人定——这里固定的是采样，不是结论。
+
 ---
 
 ## 1. 真实环境兼容性
 
 | 编号 | 事项 | 为什么 AI 测不了 | AI 能提供的替代证据 | 人类验收动作（可勾选） | 责任归属 |
 |---|---|---|---|---|---|
-| RC-01 [现在] | 真实 `pi` 二进制 RPC 互通（握手/流式/权限往返） | 本机 `pi` 不在 PATH，`test_real_pi.py` 默认 skip；fake_pi 是被测方自己写的模拟器，等于自己判自己 | `test_real_pi.py` 四个骨架已就位（`PIMAC_REAL_PI_BIN` 触发）；`docs/PI_RPC.md` §6 核对表 | □ 安装真 `pi`，设 `PIMAC_REAL_PI_BIN=$(which pi)` 跑一次四臂；□ 把真机 stdout JSONL 存为 `protocol/fixtures/real_pi_*.jsonl` 供日后比对 | picore 维护者 |
+| RC-01 [现在] | 真实 `pi` 二进制 RPC 互通（握手/流式/权限往返） | `test_real_pi.py` 默认 skip（需 `PIMAC_REAL_PI_BIN`）；fake_pi 是被测方自己写的模拟器，等于自己判自己。**2027-01-01 更新**：本机已有 `pi` 1.10.0（`/opt/homebrew/bin/pi`），契约两臂已实测通过，流式与权限往返仍缺模型凭据 | `test_real_pi.py` 四个骨架已就位（`PIMAC_REAL_PI_BIN` 触发）；`docs/PI_RPC.md` §6 核对表 | □ 配好模型凭据后跑一次四臂全量（契约两臂已于 2027-01-01 在 pi 1.10.0 上通过）；□ 把真机 stdout JSONL 存为 `protocol/fixtures/real_pi_*.jsonl` 供日后比对 | picore 维护者 |
 | RC-02 [现在] | 真实 macOS 版本跨度（`LSMinimumSystemVersion=14.0`，实测仅 27.2.1） | 只有一台机器；AI 无法启动 14/15/26 虚拟机也不应替你做 | 打包脚本 `deploy/make_app_bundle.sh` 幂等可复现；`plutil -lint` 与 `codesign -dv` 输出可归档为基线 | □ 在至少一个非 27.x 系统（或 VM）双击 `PiMac.app`，记录启动是否报 `LSMinimumSystemVersion`/框架缺失 | macOS 端维护者 |
 | RC-03 [现在] | 真实钥匙串 ACL 行为（ad-hoc 每次重签 cdhash 变化） | `KeychainStoreTests.swift` 全部注入 in-memory backend，从未调用真实 `SecItemAdd`；钥匙串需解锁态与真实签名身份 | 测试里已把「写入被拒（errSecAuthFailed 类）」建模成 backend 分支；`kSecAttrAccessibleWhenUnlocked` 语义可在文档写死 | □ 打包一次 → 保存 API Key → 重新打包再启动，确认是否弹「允许访问钥匙串」或旧条目失效；□ 锁屏状态下读取 Key，确认失败提示可理解 | macOS 端维护者 |
 | RC-04 [现在] | 登录项 `SMAppService.mainApp` 在 ad-hoc 下的状态分布 | `.requiresApproval` / `.notFound` 只是 README 记录的一次观察；状态取决于系统版本与签名，AI 无法枚举 | `LoginItemController` 已把 `.failed/.requiresApproval` 显式外露不吞错；`deploy/dev.pimac.core.plist` 有 launchd 兜底 | □ 在 macOS 27.2 开关一次登录项，确认文案在「已登记/待系统批准/未找到」间正确变化；□ 重启后确认状态持久（未登记不复活） | macOS 端维护者 |

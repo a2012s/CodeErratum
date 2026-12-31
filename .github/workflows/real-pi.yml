@@ -15,7 +15,9 @@ name: real-pi
 #   PI_MODEL               可选，模型名（如 sonnet:high）；不填则由 pi 自己选默认模型
 #
 # 没配 secret 时本 workflow 会明确 SKIP（step 名称写出来），不会假装成功。
-# 注意：这层跑的是真模型调用，会产生费用；按周一次 + 单轮短 prompt（"Reply with the single word: pong"）。
+# 例外：手动触发时把 skip_model_turns 设为 true，只跑不调模型的契约层（握手 / 同步命令），
+#       这条路不需要 key、不产生费用，用于在没有 secret 的仓库上也能先验「真 pi 二进制能被驱动」。
+# 注意：全量模式跑的是真模型调用，会产生费用；按周一次 + 单轮短 prompt（"Reply with the single word: pong"）。
 
 on:
   workflow_dispatch:
@@ -49,8 +51,14 @@ jobs:
         env:
           PROVIDER_ENV: ${{ secrets.PI_PROVIDER_ENV }}
           PROVIDER_KEY: ${{ secrets.PI_PROVIDER_API_KEY }}
+          SKIP_TURNS: ${{ inputs.skip_model_turns }}
         run: |
-          if [ -z "${PROVIDER_KEY}" ]; then
+          # 契约层（握手 / 同步命令）不产生模型调用，也不需要 key：
+          # 输入 skip_model_turns=true 时必须放行，否则「免费只跑契约层」这条路根本不存在。
+          if [ "${SKIP_TURNS}" = "true" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+            echo "仅契约层模式：不调用模型，不需要凭据"
+          elif [ -z "${PROVIDER_KEY}" ]; then
             echo "ready=false" >> "$GITHUB_OUTPUT"
             echo "::warning title=real-pi SKIPPED::未配置 PI_PROVIDER_API_KEY，真实 pi 回归本轮跳过。这不是通过，是没跑。"
           else
