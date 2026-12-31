@@ -371,6 +371,15 @@ MESSAGES: dict[str, tuple[str, str]] = {
         "已跳过 {n} 个非代码单元（文档/配置/i18n）；如需审查请开启 include_non_code",
         "Skipped {n} non-code units (docs/config/i18n); enable include_non_code to review them",
     ),
+    "pipeline.tests_skipped": (
+        "已跳过 {n} 个测试文件单元；如需审查请开启 include_non_code",
+        "Skipped {n} test-file unit(s); enable include_non_code to review them",
+    ),
+    "pipeline.formatting_skipped": (
+        "已跳过 {n} 个纯格式化单元（增删内容去空白后相同）；如需审查请开启 include_non_code",
+        "Skipped {n} formatting-only unit(s) (added == removed ignoring whitespace); "
+        "enable include_non_code to review them",
+    ),
     "pipeline.report_writing": ("生成报告并写入存储", "Writing the report and storing findings"),
     "pipeline.stopped": ("审查已被停止", "Review stopped"),
     "pipeline.checkpoint_note": (

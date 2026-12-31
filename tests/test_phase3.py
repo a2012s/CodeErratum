@@ -235,12 +235,29 @@ def test_should_falsify_gate():
     f = _finding("空列表取首元素崩溃", severity="P1")
     f.agreement = "unique"
     assert should_falsify(f) is True
-    f2 = _finding("小问题", severity="P3")
+    f2 = _finding("小问题", severity="P3", category=DefectCategory.DEAD_CODE)
     f2.agreement = "unanimous"
     assert should_falsify(f2) is False
     f3 = _finding("已复现问题", severity="P1")
     f3.verification = "reproduced"
     assert should_falsify(f3) is False
+
+
+def test_should_falsify_scope_gate():
+    """Default high_risk: only P0/P1 or security/memory categories; off disables."""
+    low_risk_unique = _finding("小问题", severity="P3", category=DefectCategory.DEAD_CODE)
+    low_risk_unique.agreement = "unique"
+    assert should_falsify(low_risk_unique) is False
+    # Old broad gate is still available explicitly.
+    assert should_falsify(low_risk_unique, scope="all") is True
+    # Low severity does not save a security/memory-safety category.
+    assert should_falsify(
+        _finding("空指针解引用", severity="P3", category=DefectCategory.NULL_DEREF)
+    )
+    assert should_falsify(_finding("SQL 注入", severity="P3", category=DefectCategory.INJECTION))
+    high = _finding("P1 问题", severity="P1")
+    assert should_falsify(high, scope="high_risk") is True
+    assert should_falsify(high, scope="off") is False
 
 
 def test_llm_falsify_schema():
@@ -304,3 +321,35 @@ def test_report_quick_mode_flat():
     md = render_markdown(collection, "ts")
     assert "独有发现（仅单模型" not in md
     assert "## F-001" in md
+
+
+def test_falsify_scope_normalisation(monkeypatch):
+    from codeerratum.review.falsification import normalize_falsify_scope
+
+    monkeypatch.delenv("CODEERRATUM_FALSIFY_SCOPE", raising=False)
+    assert normalize_falsify_scope("") == "high_risk"
+    assert normalize_falsify_scope("off") == "off"
+    assert normalize_falsify_scope("all") == "all"
+    monkeypatch.setenv("CODEERRATUM_FALSIFY_SCOPE", "OFF")
+    assert normalize_falsify_scope("") == "off"
+    with pytest.raises(ValueError, match="falsify scope"):
+        normalize_falsify_scope("sometimes")
+
+
+def test_model_spec_max_tokens_bounds():
+    from pydantic import ValidationError
+
+    from codeerratum.models import ModelSpec
+
+    spec = ModelSpec(model_id="chatty", base_url="http://x", max_tokens=512)
+    assert spec.max_tokens == 512
+    assert ModelSpec(model_id="plain", base_url="http://x").max_tokens is None
+    with pytest.raises(ValidationError):
+        ModelSpec(model_id="too-small", base_url="http://x", max_tokens=10)
+
+
+def test_make_provider_carries_the_output_cap():
+    from codeerratum.review.orchestrator import _make_provider
+
+    spec = ModelSpec(model_id="chatty", base_url="http://x", max_tokens=512)
+    assert _make_provider(spec).max_output_tokens == 512

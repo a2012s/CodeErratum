@@ -52,6 +52,15 @@ class ModelSpec(BaseModel):
     api_key: str = ""
     family: str = Field(default="", description="Vendor family; derived from model_id if empty")
     affinity: dict[str, float] = Field(default_factory=dict)
+    max_tokens: int | None = Field(
+        default=None,
+        ge=64,
+        description=(
+            "Hard cap on output tokens per review call for this model "
+            "(None = pipeline default). Use it to stop chatty models from "
+            "spending thousands of tokens on one unit."
+        ),
+    )
     measured_n: int = 0
     measured_precision: float | None = None
     measured_unique_rate: float | None = None

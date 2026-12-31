@@ -90,6 +90,10 @@ class OpenAICompatProvider:
         }
         self.failure_log: list[ParseFailure] = []
         self._use_json_schema = True
+        # Optional per-model output cap (ModelSpec.max_tokens). It applies to
+        # the first request and to the repair retry, so a truncated chatty model
+        # cannot silently double its way back to an 8192-token bill.
+        self.max_output_tokens: int | None = None
         # One client per provider, created on first use and reused across units
         # and transport retries. Rebuilding it per call threw away the TLS
         # handshake and connection pool on every one of the ~60 unit reviews.
@@ -217,6 +221,9 @@ class OpenAICompatProvider:
     ) -> Completion:
         t0 = time.monotonic()
         self.parse_stats["calls"] += 1
+        cap = self.max_output_tokens
+        if cap:
+            max_tokens = min(max_tokens, cap)
         js = schema_to_json_schema(schema) if schema else None
         payload = self._build_payload(model_id, messages, temperature, max_tokens, js)
 
@@ -295,8 +302,10 @@ class OpenAICompatProvider:
                         {"role": "user", "content": repair},
                     ]
                     if finish_reason == "length":
-                        # Output was truncated, not malformed: give the retry room.
-                        payload["max_tokens"] = max(payload["max_tokens"] * 2, 8192)
+                        # Output was truncated, not malformed: give the retry room,
+                        # but never past the model's configured cap.
+                        room = max(payload["max_tokens"] * 2, 8192)
+                        payload["max_tokens"] = min(room, cap) if cap else room
                     data = await self._post_with_retry(payload)
 
         if schema is not None and parsed is None:

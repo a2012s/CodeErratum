@@ -699,6 +699,7 @@ def test_pipeline_reads_the_diff_revisions_blobs(tmp_path, monkeypatch):
         on_checkpoint=None,
         unit_cache=None,
         token_budget=None,
+        falsify_scope="high_risk",
     ):
         captured["sources"] = sources
         return (
@@ -763,6 +764,7 @@ def test_rejected_history_reaches_the_ranker(tmp_path, monkeypatch):
         on_checkpoint=None,
         unit_cache=None,
         token_budget=None,
+        falsify_scope="high_risk",
     ):
         captured["counts"] = rejected_category_counts
         return (

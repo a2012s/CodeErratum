@@ -5,6 +5,7 @@ Backward compatible: the original three variables still define the single
 
   CODEERRATUM_MODELS  JSON array of {model_id, base_url, api_key?, family?, ...}
   CODEERRATUM_MODE    quick | dual | committee   (default: quick)
+  CODEERRATUM_FALSIFY_SCOPE  off | high_risk | all   (default: high_risk)
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ class Config:
     model: str
     registry: ModelRegistry
     mode: Mode = "quick"
+    falsify_scope: str = "high_risk"
 
     @classmethod
     def from_env(cls) -> Config:
@@ -30,10 +32,16 @@ class Config:
         model = os.environ.get("CODEERRATUM_MODEL", "").strip()
         models_raw = os.environ.get("CODEERRATUM_MODELS", "").strip()
         mode = os.environ.get("CODEERRATUM_MODE", "quick").strip().lower()
+        falsify_scope = os.environ.get("CODEERRATUM_FALSIFY_SCOPE", "high_risk").strip().lower()
 
         if mode not in ("quick", "dual", "committee"):
             raise ValueError(
                 f"Invalid CODEERRATUM_MODE={mode!r}; choose from quick, dual, committee"
+            )
+        if falsify_scope not in ("off", "high_risk", "all"):
+            raise ValueError(
+                f"Invalid CODEERRATUM_FALSIFY_SCOPE={falsify_scope!r}; "
+                "choose from off, high_risk, all"
             )
 
         if models_raw:
@@ -50,6 +58,7 @@ class Config:
                 model=primary.model_id,
                 registry=registry,
                 mode=mode,  # type: ignore[arg-type]
+                falsify_scope=falsify_scope,
             )
 
         # Legacy single-model path.
@@ -70,4 +79,11 @@ class Config:
         registry = ModelRegistry(
             models=[ModelSpec(model_id=model, base_url=base_url, api_key=api_key)]
         )
-        return cls(base_url=base_url, api_key=api_key, model=model, registry=registry, mode=mode)  # type: ignore[arg-type]
+        return cls(
+            base_url=base_url,
+            api_key=api_key,
+            model=model,
+            registry=registry,
+            mode=mode,  # type: ignore[arg-type]
+            falsify_scope=falsify_scope,
+        )

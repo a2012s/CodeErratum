@@ -157,3 +157,34 @@ def test_web_meta_reports_the_inherited_roster(tmp_path):
     assert meta["configured"] is True
     assert meta["source"] == "user"
     assert [m["model_id"] for m in meta["models"]] == ["deepseek-v4.1"]
+
+
+def test_falsify_scope_and_model_output_cap_roundtrip(tmp_path):
+    first = tmp_path / "first"
+    first.mkdir()
+    payload = roster()
+    payload["falsify_scope"] = "off"
+    payload["models"][0]["max_tokens"] = 800
+
+    info = config_store.save(first, payload)
+
+    assert info["falsify_scope"] == "off"
+    config, _ = config_store.effective(first)
+    assert config is not None
+    assert config.falsify_scope == "off"
+    assert config.registry.models[0].max_tokens == 800
+
+    # A payload that omits both fields keeps the stored values (read-modify-write).
+    config_store.save(first, roster())
+    config, _ = config_store.effective(first)
+    assert config.falsify_scope == "off"
+    assert config.registry.models[0].max_tokens == 800
+
+
+def test_invalid_falsify_scope_is_rejected(tmp_path):
+    first = tmp_path / "first"
+    first.mkdir()
+    payload = roster()
+    payload["falsify_scope"] = "always"
+    with pytest.raises(ValueError, match="falsify_scope"):
+        config_store.save(first, payload)

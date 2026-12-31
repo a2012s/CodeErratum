@@ -94,6 +94,11 @@ def _read(path: Path, label: str) -> Config | None:
     mode = str(data.get("mode") or "quick").strip().lower()
     if mode not in MODES:
         raise ValueError(f"{label}: invalid mode {mode!r}; choose quick/dual/committee")
+    falsify_scope = str(data.get("falsify_scope") or "high_risk").strip().lower()
+    if falsify_scope not in ("off", "high_risk", "all"):
+        raise ValueError(
+            f"{label}: invalid falsify_scope {falsify_scope!r}; choose off/high_risk/all"
+        )
     models = data.get("models")
     if not isinstance(models, list) or not models:
         raise ValueError(f"{label}: models must be a non-empty array")
@@ -105,6 +110,7 @@ def _read(path: Path, label: str) -> Config | None:
         model=primary.model_id,
         registry=registry,
         mode=mode,  # type: ignore[arg-type]
+        falsify_scope=falsify_scope,
     )
     if len(_READ_CACHE) >= _READ_CACHE_SIZE:
         _READ_CACHE.clear()
@@ -154,6 +160,7 @@ def public(repo_root: Path) -> dict:
         "source": "none",
         "configured": False,
         "mode": "quick",
+        "falsify_scope": "high_risk",
         "models": [],
         "config_error": "",
     }
@@ -172,6 +179,7 @@ def public(repo_root: Path) -> dict:
         # would actually have to edit, not this project's (nonexistent) one.
         path=USER_CONFIG_LABEL if source == "user" else str(CONFIG_REL),
         mode=config.mode,
+        falsify_scope=config.falsify_scope,
         models=[
             {
                 "model_id": m.model_id,
@@ -179,6 +187,7 @@ def public(repo_root: Path) -> dict:
                 "family": m.family,
                 "resolved_family": m.resolved_family(),
                 "affinity": m.affinity,
+                "max_tokens": m.max_tokens,
                 "api_key_set": bool(m.api_key),
                 "api_key_hint": mask_secret(m.api_key),
             }
@@ -226,6 +235,12 @@ def _save_unlocked(repo_root: Path, payload: dict) -> dict:
         old = None
     if old:
         previous.update({m.model_id: m for m in old.registry.models})
+    previous_scope = (
+        old.falsify_scope if old else (user_old.falsify_scope if user_old else "high_risk")
+    )
+    scope = str(payload.get("falsify_scope") or previous_scope).strip().lower()
+    if scope not in ("off", "high_risk", "all"):
+        raise ValueError("falsify_scope must be one of off, high_risk, all")
 
     specs: list[ModelSpec] = []
     for raw in models:
@@ -248,6 +263,16 @@ def _save_unlocked(repo_root: Path, payload: dict) -> dict:
         affinity = raw.get("affinity")
         if affinity is not None and not isinstance(affinity, dict):
             raise ValueError(f"affinity must be an object ({model_id})")
+        raw_max = raw.get("max_tokens")
+        if raw_max in (None, ""):
+            max_tokens = previous.get(model_id).max_tokens if model_id in previous else None
+        else:
+            try:
+                max_tokens = int(raw_max)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"max_tokens must be an integer ({model_id})") from exc
+            if max_tokens < 64:
+                raise ValueError(f"max_tokens must be >= 64 ({model_id})")
         measured = previous.get(model_id)
         specs.append(
             ModelSpec(
@@ -256,6 +281,7 @@ def _save_unlocked(repo_root: Path, payload: dict) -> dict:
                 api_key=api_key,
                 family=family,
                 affinity={str(k): float(v) for k, v in (affinity or {}).items()},
+                max_tokens=max_tokens,
                 measured_n=measured.measured_n if measured else 0,
                 measured_precision=measured.measured_precision if measured else None,
                 measured_unique_rate=measured.measured_unique_rate if measured else None,
@@ -266,6 +292,7 @@ def _save_unlocked(repo_root: Path, payload: dict) -> dict:
     registry = ModelRegistry(models=specs)
     payload_out = {
         "mode": mode,
+        "falsify_scope": scope,
         "models": [m.model_dump(mode="json") for m in registry.models],
     }
     path = config_path(repo_root)

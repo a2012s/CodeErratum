@@ -2,6 +2,32 @@
 
 ## [Unreleased]
 
+## [0.8.4] — 2026-12-31
+
+AACR 扩样（15 PR / 90 条真值）实测：dual + 全量证伪花 3.04M tokens，证伪独占 54%
+却只把 precision 从 17.3% 抬到 18.0%、把召回从 27.8% 砍到 18.9%。这一版把默认配置
+调回「单模型 + 高风险才证伪」，并补上按模型限输出的能力：
+
+- **证伪范围可配**：`should_falsify(finding, scope)` 新增 `off | high_risk | all`，
+  默认 `high_risk`——只对 P0/P1 或安全/内存类分类（注入、越权、空指针、越界、
+  资源泄漏、并发等）证伪，低危独有发现不再付费证伪；`--falsify-scope` /
+  `CODEERRATUM_FALSIFY_SCOPE` / `config.json` 的 `falsify_scope` 可改，非法值报错不静默回退。
+- **单模型输出上限**：`ModelSpec.max_tokens`（≥64）可给每个模型设硬上限，
+  `review_unit` 预算取 `min(review_max_tokens(), max_tokens)` 并写入缓存键；
+  `OpenAICompatProvider` 的首请求与截断修复重试都不超过该上限（修复重试不再
+  自动翻倍到 8192）。`config_store.public()` 暴露 `max_tokens`，保存时缺省沿用旧值。
+- **quick 默认真正单模型**：`tiered` 默认从 `True` 改为 `False`（pipeline/CLI/web/MCP），
+  旧的「轻量扫描 + 强模型复核」改为显式 `--tiered`；`--no-tiered` 保留为兼容空操作。
+  `dual` 仅建议用于高风险目录或发版前。
+- **默认跳过测试文件与纯格式化 hunk**：`is_test_unit`（`tests/`/`__tests__/`/`*.test.*`/
+  `*Test.java` 等）与 `is_formatting_only_unit`（增删行去空白后完全相同）并入
+  `is_skipped_unit`，pipeline 与委派模式共用；报告 notes 分别计数，`--include-non-code`
+  可恢复审查。
+- 文档：中英 README 与 Agent Skill 补上 `--max-units`/`--token-budget`/`--falsify-scope`
+  的成本说明与默认值；`run_meta.json` 记录 `falsify_scope`。
+- 测试：新增输出上限（首请求与修复重试）、证伪范围/归一化、配置往返、测试/格式化
+  过滤等 8 条用例；全量 **807 passed**。
+
 ## [0.8.3] — 2026-12-31
 
 - **MCP 补齐反馈闭环三个工具**：新增 `regress_accepted`（把 accepted finding 预览/写成

@@ -91,7 +91,7 @@ cd /path/to/your-repo
 codeerratum review --diff HEAD~1 -o erratumReview.md
 ```
 
-`--diff` 收任意 git revspec：`HEAD~1`、`HEAD~3..HEAD`、`main...feature`、某个 commit sha。审本地未提交的改动用 `--diff HEAD`（暂存与未暂存一起）；全新文件要先 `git add`（不必 commit）。目录里还没有任何提交（刚 `git init`，或整份代码是拷进来的）时，`HEAD` 不存在，把空树 `4b825dc642cb6eb9a060e54bf8d69288fbee4904` 当 `--diff`，全部已暂存文件都会作为新增进入审查——一次会切出几百个单元，按目录用 `--path` 分批更实际。加 `--path src/api` 可只审该目录的改动，已跟踪文件不需要先 `git add`。默认自动决定审多少单元（`AUTO_UNIT_BUDGET=60`；`--max-units 0` 审全部，正数照用，上限 500）。产物 `erratumReview.md` 在原仓库根目录，溯源文件落在 `.codeerratum/runs/<run_id>/`。
+`--diff` 收任意 git revspec：`HEAD~1`、`HEAD~3..HEAD`、`main...feature`、某个 commit sha。审本地未提交的改动用 `--diff HEAD`（暂存与未暂存一起）；全新文件要先 `git add`（不必 commit）。目录里还没有任何提交（刚 `git init`，或整份代码是拷进来的）时，`HEAD` 不存在，把空树 `4b825dc642cb6eb9a060e54bf8d69288fbee4904` 当 `--diff`，全部已暂存文件都会作为新增进入审查——一次会切出几百个单元，按目录用 `--path` 分批更实际。加 `--path src/api` 可只审该目录的改动，已跟踪文件不需要先 `git add`。默认自动决定审多少单元（`AUTO_UNIT_BUDGET=60`；`--max-units 0` 审全部，正数照用，上限 500）。产物 `erratumReview.md` 在原仓库根目录，溯源文件落在 `.codeerratum/runs/<run_id>/`。默认跳过 docs/config/i18n、测试文件与纯格式化 hunk（增删内容去空白后相同），并在报告说明里分别计数；`--include-non-code` 可恢复审查。
 
 > 审 `main...feature` 这类**未 checkout 的版本**时，源码、摘录与锚点校验都直接取 diff 版本的 git blob，不需要先切分支。只有当某个文件的 blob 取不到（例如未提交的工作区改动）时才回退到工作区，内容对不上会跳过该文件并在「本次覆盖说明」写明。
 
@@ -134,7 +134,7 @@ export CODEERRATUM_MODE=dual
 codeerratum review --diff HEAD~1 -o erratumReview.md
 ```
 
-异构判据是锁定版本的 `model_id`：`qwen3.8-flash` 与 `qwen4-max-preview` 算两个独立评审者（版本侧重点不同）。相同 `model_id` 重复配置会被拒绝。`family` 仅是展示/报告标签，留空按 model_id 前缀推断，不影响能否同席。证伪轮优先用未参与审查的空闲模型；没有空闲模型时，在评审者之间交叉证伪（发现由谁提出，就换另一个没提过的模型来推翻）。证伪者给出 `insufficient_context` 时，会带着**扩大的上下文**重试一次：按名从仓库检索 finding 提到的或被调用符号的定义，非 Python 文件（HTML/JS）再补上锚点附近的代码窗口——两次调用的 token 合并记账，重试结论覆盖原弃权。同一文件里不同行重复报出的同一缺陷（结论与说明都高度一致）会合并为一条。
+异构判据是锁定版本的 `model_id`：`qwen3.8-flash` 与 `qwen4-max-preview` 算两个独立评审者（版本侧重点不同）。相同 `model_id` 重复配置会被拒绝。`family` 仅是展示/报告标签，留空按 model_id 前缀推断，不影响能否同席。证伪轮优先用未参与审查的空闲模型；没有空闲模型时，在评审者之间交叉证伪（发现由谁提出，就换另一个没提过的模型来推翻）。证伪者给出 `insufficient_context` 时，会带着**扩大的上下文**重试一次：按名从仓库检索 finding 提到的或被调用符号的定义，非 Python 文件（HTML/JS）再补上锚点附近的代码窗口——两次调用的 token 合并记账，重试结论覆盖原弃权。同一文件里不同行重复报出的同一缺陷（结论与说明都高度一致）会合并为一条。证伪轮默认只在 `high_risk` 范围启用——仅 P0/P1 或安全/内存类分类（空指针、越界、注入等）；`--falsify-scope off|high_risk|all` 或 `CODEERRATUM_FALSIFY_SCOPE` 可调。AACR 15 PR 实测证伪吃掉 54% token、precision 只 +0.7pp 却赔掉 8 个真 bug，所以默认不再对低危独有发现证伪。`quick` 默认单模型直接审，旧的 tiered 两段式（轻量扫描 + 强模型复核）需显式 `--tiered`；`--mode dual` 留给高风险目录或发版前。每个模型还可配 `max_tokens`（如 `"max_tokens": 800`）做单次调用输出硬上限，首请求与截断修复重试都不超过它——给爱长篇大论的模型用。
 如果这段代码是某个模型写的，用 `--author-model <model_id>` 把它排除出审查席位（设计底线第 1 条）。
 
 超时按「连接」和「读取」分开算：连接 10s（端点挂死就别等了），读取默认 240s，可用 `CODEERRATUM_READ_TIMEOUT` 调（推理型模型建议 420）。240s 不是拍的——生成上限 8192 token、实测约 50 token/s，满长度需要 ~165s，过去统一 120s 等于把长答案掐死。读取超时只重试 1 次：对端已经安静了一整窗，再等一整窗通常只是多花时间与输入费用；429/5xx 与连接错误重试 3 次，并且在对方给了 `Retry-After` 时按它退避（上限 30s）。
@@ -147,7 +147,8 @@ codeerratum review --diff HEAD~1 -o erratumReview.md
 
 ### 成本、续跑与复用
 
-`max_units` 限制审多少单元，`--token-budget` 限制烧多少 token（也可用环境变量
+`max_units` 限制审多少单元（默认上限 60；大 PR 建议同时给 `--max-units` 与 `--token-budget`），
+`--token-budget` 限制烧多少 token（也可用环境变量
 `CODEERRATUM_TOKEN_BUDGET`）。第一次付费调用前把预估写进 `runs/<id>/estimate.json`
 （单元数 / 席位数 / 输入字符数 / 预估 token），预估超预算会当场说出来，而不是等报告
 变成半份才发现；运行中越线即熔断，走与人工「停止审查」相同的部分报告路径，报告里写明

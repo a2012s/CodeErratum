@@ -261,3 +261,38 @@ async def test_quick_tier_clean_scan_skips_verifier(tier_repo, monkeypatch):
     assert not collection.findings
     assert not any(c.get("role") == "verify" for c in calls)
     assert stubs["qwen-max-preview"].calls == 0
+
+
+def test_test_files_and_formatting_only_units_are_skipped_by_default(tmp_path, monkeypatch):
+    repo = _init_repo(tmp_path / "repo")
+    files = {
+        "app.py": "def run():\n    return 1\n",
+        "tests/test_app.py": "def test_run():\n    assert True\n",
+        "src/app.spec.ts": "export const a = 1\n",
+        "fmt.js": "function f() {\n  return 1;\n}\n",
+    }
+    for name, text in files.items():
+        path = repo / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=repo, check=True)
+    subprocess.run(["git", "commit", "-qm", "init"], cwd=repo, check=True)
+    (repo / "app.py").write_text("def run():\n    return 2\n", encoding="utf-8")
+    (repo / "tests/test_app.py").write_text("def test_run():\n    assert False\n", encoding="utf-8")
+    (repo / "src/app.spec.ts").write_text("export const a = 2\n", encoding="utf-8")
+    # Same code, different indentation only.
+    (repo / "fmt.js").write_text("function f() {\n\treturn 1;\n}\n", encoding="utf-8")
+
+    seen: dict = {}
+    notes: list[str] = []
+    _stub_run(monkeypatch, seen)
+    pipeline.execute_review(repo, diff_spec="HEAD", progress=notes.append)
+
+    assert seen["files"] == ["app.py"], seen["files"]
+    assert any("测试文件" in n for n in notes), notes
+    assert any("纯格式化" in n for n in notes), notes
+
+    seen_all: dict = {}
+    _stub_run(monkeypatch, seen_all)
+    pipeline.execute_review(repo, diff_spec="HEAD", include_non_code=True, progress=notes.append)
+    assert set(seen_all["files"]) == set(files), seen_all["files"]

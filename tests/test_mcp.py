@@ -198,7 +198,8 @@ def test_omitted_max_units_uses_the_same_auto_budget_as_cli(repo, monkeypatch):
     assert seen["max_units"] is None
     assert seen["author_model"] is None
     assert seen["paths"] == ""
-    assert seen["tiered"] is True
+    assert seen["tiered"] is False
+    assert seen["falsify_scope"] == ""
     assert seen["include_non_code"] is False
 
 
@@ -221,14 +222,16 @@ def test_review_diff_forwards_the_exposed_cli_parameters(repo, monkeypatch):
                 "repo": str(repo),
                 "author_model": "gpt-author",
                 "paths": "src/api",
-                "tiered": False,
+                "tiered": True,
+                "falsify_scope": "off",
                 "include_non_code": True,
             },
         },
     )
     assert seen["author_model"] == "gpt-author"
     assert seen["paths"] == "src/api"
-    assert seen["tiered"] is False
+    assert seen["tiered"] is True
+    assert seen["falsify_scope"] == "off"
     assert seen["include_non_code"] is True
 
 

@@ -46,7 +46,7 @@ from .pipeline import (
     NotARepository,
     ReviewOutcome,
     atomic_write_text,
-    is_non_code_unit,
+    is_skipped_unit,
     prioritize,
     store_for,
     write_run_ledger,
@@ -145,7 +145,7 @@ def prepare_review(
     notices: list[str] = []
     units = split_diff(diff_text, repo_root, notices=notices, sources=sources)
     if not include_non_code:
-        units = [u for u in units if not is_non_code_unit(u)]
+        units = [u for u in units if not is_skipped_unit(u)]
     if not units:
         import shutil
 

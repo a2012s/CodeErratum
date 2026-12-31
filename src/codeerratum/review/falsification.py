@@ -7,16 +7,60 @@ because models show confirmation bias when asked to "verify" a presented claim.
 
 from __future__ import annotations
 
+import os
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 from pydantic import BaseModel, Field, model_validator
 
 from ..models import Finding
+from ..models.finding import DefectCategory
 from ..providers import Completion, Provider, Usage
 from .executor import language_directive
 
 PROMPT_PATH = Path(__file__).parent.parent / "prompts" / "falsify.md"
+
+# Falsification is a full extra model call per finding; on the AACR batch it
+# consumed 54% of all tokens for +0.7pp precision while costing 8pp recall.
+# ``high_risk`` keeps the round for the claims where a wrong conclusion hurts
+# (P0/P1, security, memory-safety) and skips low-severity unique findings.
+FALSIFY_SCOPES = ("off", "high_risk", "all")
+DEFAULT_FALSIFY_SCOPE = "high_risk"
+
+# Security issues plus memory-safety-flavoured defects: null/bounds/resource/race.
+HIGH_RISK_CATEGORIES: frozenset[str] = frozenset(
+    {
+        DefectCategory.INJECTION.value,
+        DefectCategory.AUTHZ_BYPASS.value,
+        DefectCategory.SECRET_EXPOSURE.value,
+        DefectCategory.SSRF.value,
+        DefectCategory.PATH_TRAVERSAL.value,
+        DefectCategory.NULL_DEREF.value,
+        DefectCategory.BOUNDARY.value,
+        DefectCategory.OFF_BY_ONE.value,
+        DefectCategory.RESOURCE_LEAK.value,
+        DefectCategory.RACE_CONDITION.value,
+        DefectCategory.DEADLOCK.value,
+        DefectCategory.MISSING_LOCK.value,
+    }
+)
+
+
+def normalize_falsify_scope(scope: str | None = None) -> str:
+    """Resolve the falsify scope: explicit value → env → default ``high_risk``.
+
+    Raises ValueError for an unknown value: a typo must not silently fall back
+    to a more expensive (or a silent-off) behaviour.
+    """
+    raw = (
+        (scope or os.environ.get("CODEERRATUM_FALSIFY_SCOPE", "") or DEFAULT_FALSIFY_SCOPE)
+        .strip()
+        .lower()
+    )
+    if raw not in FALSIFY_SCOPES:
+        raise ValueError(f"Invalid falsify scope {raw!r}; choose from {', '.join(FALSIFY_SCOPES)}")
+    return raw
+
 
 _FALSIFY_CACHE: dict[Path, tuple[int, str]] = {}
 
@@ -55,16 +99,23 @@ class LLMFalsify(BaseModel):
         return self
 
 
-def should_falsify(finding: Finding) -> bool:
-    """Cost gate from design §4.4 — falsify only high-value / high-risk findings."""
+def should_falsify(finding: Finding, scope: str = DEFAULT_FALSIFY_SCOPE) -> bool:
+    """Cost gate — falsify only where a wrong conclusion is expensive.
+
+    ``scope="off"`` disables the round entirely; ``"high_risk"`` (default)
+    falsifies P0/P1 and security/memory-safety categories; ``"all"`` keeps the
+    old broad gate (every unique finding). A reproduced finding never needs a
+    second opinion.
+    """
     if finding.verification == "reproduced":
+        return False
+    if scope == "off":
         return False
     if finding.severity in ("P0", "P1"):
         return True
-    if finding.agreement == "unique":
-        return True
-    # unanimous/majority low-severity: consensus + low risk, not worth the call
-    return False
+    if scope == "all":
+        return finding.agreement == "unique"
+    return finding.category.value in HIGH_RISK_CATEGORIES
 
 
 _RETRY_NOTE = """

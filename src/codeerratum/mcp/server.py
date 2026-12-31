@@ -118,10 +118,20 @@ TOOLS: list[dict] = [
                 },
                 "tiered": {
                     "type": "boolean",
-                    "default": True,
+                    "default": False,
                     "description": (
-                        "quick only: scan every unit with the lightest model, then "
-                        "re-review hit units with the strong verifier."
+                        "quick only, off by default: scan every unit with the lightest "
+                        "model, then re-review hit units with the strong verifier. "
+                        "Costs two models; most runs should leave it off."
+                    ),
+                },
+                "falsify_scope": {
+                    "type": "string",
+                    "enum": ["off", "high_risk", "all"],
+                    "default": "high_risk",
+                    "description": (
+                        "Falsification round: off = never; high_risk = only P0/P1 or "
+                        "security/memory-safety findings; all = every unique finding."
                     ),
                 },
                 "include_non_code": {
@@ -466,7 +476,8 @@ def _tool_review_diff(args: dict) -> dict:
             house_rules=str(args.get("house_rules") or ""),
             author_model=str(args.get("author_model") or "") or None,
             paths=str(args.get("paths") or ""),
-            tiered=_as_bool(args.get("tiered"), True),
+            tiered=_as_bool(args.get("tiered"), False),
+            falsify_scope=str(args.get("falsify_scope") or ""),
             include_non_code=_as_bool(args.get("include_non_code"), False),
         )
     except NoChanges as exc:

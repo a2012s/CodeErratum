@@ -12,6 +12,7 @@ import asyncio
 import hashlib
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -49,6 +50,7 @@ from .review import (
     sanitize_house_rules,
     truncate_house_rules,
 )
+from .review.falsification import normalize_falsify_scope
 from .review.static_findings import synthesize_static_findings
 from .spec import detect as detect_spec_level
 from .store import ReviewStore
@@ -375,6 +377,13 @@ NON_CODE_SUFFIXES = {
     ".ini",
 }
 I18N_PATH_PARTS = ("/i18n/", "/locale/", "/locales/", "/translations/", "/lang/")
+# Test files and their directories: tokens spent reviewing a test's own change
+# rarely pay off, and the production behaviour is what the review is for.
+TEST_PATH_PARTS = ("/tests/", "/test/", "/__tests__/", "/spec/", "/specs/", "/testing/")
+_TEST_NAME_RE = re.compile(
+    r"(^test_.*|.*_test\.[^/]+|.*\.(test|spec)\.[^/]+"
+    r"|(Test|Tests|IT|Spec)\.(java|kt|kts|cs|swift|scala|php)$|^Test[^/]*\.(java|kt|kts|cs)$)"
+)
 
 
 def is_non_code_unit(unit: ReviewUnit) -> bool:
@@ -385,6 +394,41 @@ def is_non_code_unit(unit: ReviewUnit) -> bool:
     if any(part in path for part in I18N_PATH_PARTS):
         return True
     return unit.kind == "config"
+
+
+def is_test_unit(unit: ReviewUnit) -> bool:
+    """True when the unit lives in a test file or a test/spec directory."""
+    path = "/" + unit.primary_file.replace("\\", "/").lower()
+    if any(part in path for part in TEST_PATH_PARTS):
+        return True
+    return bool(_TEST_NAME_RE.match(path.rsplit("/", 1)[-1]))
+
+
+def is_formatting_only_unit(unit: ReviewUnit) -> bool:
+    """True when every hunk only reshapes whitespace (added == removed ignoring it).
+
+    Comparing the added and removed lines after ``strip()`` catches re-indents,
+    trailing-space cleanups and line re-wrapping that leave the code identical.
+    Any real token change makes the two lists differ, so the unit is kept.
+    """
+    added: list[str] = []
+    removed: list[str] = []
+    for hunk in unit.hunks:
+        for line in hunk.content.splitlines():
+            if line.startswith("+++") or line.startswith("---"):
+                continue
+            if line.startswith("+"):
+                added.append(line[1:].strip())
+            elif line.startswith("-"):
+                removed.append(line[1:].strip())
+    if not added and not removed:
+        return True
+    return added == removed
+
+
+def is_skipped_unit(unit: ReviewUnit) -> bool:
+    """Default-skipped units: docs/config/i18n, test files, formatting-only hunks."""
+    return is_non_code_unit(unit) or is_test_unit(unit) or is_formatting_only_unit(unit)
 
 
 def available_models(repo_root: Path) -> list[dict]:
@@ -548,9 +592,10 @@ def execute_review(
     should_stop: Callable[[], bool] | None = None,
     on_findings: Callable[[object, list, str], None] | None = None,
     include_non_code: bool = False,
-    tiered: bool = True,
+    tiered: bool = False,
     token_budget: int | None = None,
     whitespace: str = "keep",
+    falsify_scope: str = "",
 ) -> ReviewOutcome:
     """Run the whole pipeline and persist artifacts + feedback rows.
 
@@ -573,10 +618,12 @@ def execute_review(
     depends on it: the report is still built from the full collection, so a
     listener that returns early only affects what the caller chose to display.
 
-    ``include_non_code=False`` drops docs/config/i18n units before the budget is
-    applied. ``tiered=True`` (quick mode only) scans every unit with the lightest
-    configured model and re-reviews hit units with the strong one; it degrades to
-    a normal single-model quick run when no second model is configured.
+    ``include_non_code=False`` drops docs/config/i18n units, test files and
+    formatting-only hunks before the budget is applied. ``tiered`` is off by
+    default (a quick run is one model); ``tiered=True`` scans every unit with the
+    lightest configured model and re-reviews hit units with the strong one.
+    ``falsify_scope`` is ``off | high_risk | all``; empty reads
+    ``CODEERRATUM_FALSIFY_SCOPE``, then the saved config, then ``high_risk``.
     """
     emit = progress or (lambda _msg: None)
     # Validate before any git call: a typo must be a clear error, not a run that
@@ -619,6 +666,14 @@ def execute_review(
             mode=config.mode,
         )
     run_mode = resolve_mode(mode, config)
+    try:
+        resolved_scope = normalize_falsify_scope(
+            falsify_scope
+            or os.environ.get("CODEERRATUM_FALSIFY_SCOPE", "").strip()
+            or config.falsify_scope
+        )
+    except ValueError as exc:
+        raise ConfigError(str(exc)) from exc
     if models:
         # Validate here, before the diff is read: a typo in a model id should be a
         # clear error at submit time, not a 500 ten minutes into a run.
@@ -680,6 +735,7 @@ def execute_review(
                 "include_non_code": include_non_code,
                 "max_units": max_units,
                 "whitespace": whitespace_mode,
+                "falsify_scope": resolved_scope,
             },
             ensure_ascii=False,
             indent=2,
@@ -731,10 +787,18 @@ def execute_review(
             announce(t("pipeline.snapshot_fallback", error=exc))
     units = split_diff(diff_text, repo_root, notices=notices, sources=sources)
     if not include_non_code:
-        before = len(units)
-        units = [u for u in units if not is_non_code_unit(u)]
-        if before > len(units):
-            announce(t("pipeline.non_code_skipped", n=before - len(units)))
+        non_code = [u for u in units if is_non_code_unit(u)]
+        rest = [u for u in units if not is_non_code_unit(u)]
+        tests = [u for u in rest if is_test_unit(u)]
+        rest = [u for u in rest if not is_test_unit(u)]
+        formatting = [u for u in rest if is_formatting_only_unit(u)]
+        units = [u for u in rest if not is_formatting_only_unit(u)]
+        if non_code:
+            announce(t("pipeline.non_code_skipped", n=len(non_code)))
+        if tests:
+            announce(t("pipeline.tests_skipped", n=len(tests)))
+        if formatting:
+            announce(t("pipeline.formatting_skipped", n=len(formatting)))
     (run_dir / "units.json").write_text(
         json.dumps([u.model_dump() for u in units], ensure_ascii=False, indent=2), encoding="utf-8"
     )
@@ -868,6 +932,7 @@ def execute_review(
                 on_checkpoint=_checkpoint,
                 unit_cache=cache,
                 token_budget=token_budget,
+                falsify_scope=resolved_scope,
             )
         )
         # A compiler error on a changed line is a finding even when no model

@@ -141,12 +141,26 @@ def review(
     include_non_code: bool = typer.Option(
         False,
         "--include-non-code",
-        help="Also review docs/config/i18n units (skipped by default)",
+        help="Also review docs/config/i18n, test files and formatting-only units "
+        "(skipped by default)",
+    ),
+    tiered: bool = typer.Option(
+        False,
+        "--tiered",
+        help="quick mode only: scan every unit with the lightest model, then re-review "
+        "hit units with the strong one (off by default; costs two models)",
     ),
     no_tiered: bool = typer.Option(
         False,
         "--no-tiered",
-        help="Disable quick-mode tiered review (fast scan + strong-model verification)",
+        hidden=True,
+        help="Deprecated: tiered is off by default",
+    ),
+    falsify_scope: str = typer.Option(
+        "",
+        "--falsify-scope",
+        help="Falsification round: off | high_risk (default: P0/P1 or security/memory "
+        "categories) | all",
     ),
     token_budget: int = typer.Option(
         0,
@@ -182,7 +196,8 @@ def review(
             house_rules=house_rules,
             paths=path,
             include_non_code=include_non_code,
-            tiered=not no_tiered,
+            tiered=tiered and not no_tiered,
+            falsify_scope=falsify_scope,
             token_budget=token_budget or None,
             whitespace=whitespace.value,
         )

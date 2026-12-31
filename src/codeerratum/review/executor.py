@@ -461,6 +461,7 @@ async def review_unit(
     sources: dict[str, str] | None = None,
     output_lang: str = "",
     cache: UnitCache | None = None,
+    max_tokens: int | None = None,
 ) -> tuple[list[Finding], list[dict], Completion, list[dict]]:
     """Review one unit on one model.
 
@@ -510,12 +511,14 @@ async def review_unit(
         house_rules=house_rules,
         output_lang=output_lang,
     )
-    max_tokens = review_max_tokens()
+    budget = review_max_tokens()
+    if max_tokens:
+        budget = min(budget, max_tokens)
     # The key covers the request as it will actually go out, so a hit is the same
     # model, the same prompt, the same output budget and the same output schema.
     # Building the prompt first is the cost of that: the static tools still run on
     # a hit, but they are subprocesses, not tokens.
-    key = cache_key(model_id, messages, LLMReview, 0.0, max_tokens) if cache else ""
+    key = cache_key(model_id, messages, LLMReview, 0.0, budget) if cache else ""
     review: LLMReview | None = None
     completion: Completion
     if key:
@@ -542,7 +545,7 @@ async def review_unit(
             messages=messages,
             schema=LLMReview,
             temperature=0.0,
-            max_tokens=max_tokens,
+            max_tokens=budget,
         )
         if not isinstance(completion.parsed, LLMReview):
             raise ValueError(f"provider returned no parsed review for model={model_id}")

@@ -30,7 +30,7 @@ from ..models import Finding, FindingCollection, ModelRegistry, ModelSpec, Revie
 from ..providers import OpenAICompatProvider, Provider
 from .aggregator import agreement, cluster_findings, rank_findings, same_issue
 from .executor import UnitCache, render_callers, review_unit
-from .falsification import falsify_finding, should_falsify
+from .falsification import DEFAULT_FALSIFY_SCOPE, falsify_finding, should_falsify
 
 
 class ReviewCancelled(Exception):
@@ -195,6 +195,7 @@ def unit_concurrency() -> int:
 
 def _make_provider(spec: ModelSpec) -> OpenAICompatProvider:
     provider = OpenAICompatProvider(spec.base_url, spec.api_key)
+    provider.max_output_tokens = spec.max_tokens
     # family is set per-instance so two OpenAI-compatible endpoints from different
     # vendors are still recognized as heterogeneous by the registry (not by provider).
     provider.family = spec.resolved_family()
@@ -324,6 +325,7 @@ async def _review_with(
                         sources,
                         output_lang=output_lang,
                         cache=cache,
+                        max_tokens=spec.max_tokens,
                     )
                 except Exception as exc:  # noqa: BLE001 - one model/unit failing must not kill the run
                     rejected.append(
@@ -582,6 +584,7 @@ async def run_review(
     on_checkpoint: Callable[[FindingCollection, list, list], None] | None = None,
     unit_cache: UnitCache | None = None,
     token_budget: int | None = None,
+    falsify_scope: str = DEFAULT_FALSIFY_SCOPE,
 ) -> tuple[FindingCollection, list[dict], list[dict]]:
     """Orchestrate a full run. Returns (collection, call stats, all static diags).
 
@@ -810,6 +813,7 @@ async def run_review(
                                     sources,
                                     output_lang,
                                     unit_cache,
+                                    max_tokens=verifier_spec.max_tokens,  # type: ignore[union-attr]
                                 )
                             )
                             active.add(task)
@@ -948,7 +952,7 @@ async def run_review(
 
         units_by_id = {u.unit_id: u for u in units}
         stage = "falsify"
-        targets = [f for f in merged if should_falsify(f)]
+        targets = [f for f in merged if should_falsify(f, falsify_scope)]
         if targets:
             say(t("orch.falsify_round", n=len(targets)))
         # Falsification is another full model call per finding. Sequentially that

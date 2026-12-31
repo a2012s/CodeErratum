@@ -147,9 +147,12 @@ MCP: call tool `review_diff` with `repo` and `diff`. CLI fallback:
 codeerratum review --repo <abs-path> --diff HEAD~1 --out erratumReview.md
 ```
 
-Prefer `dual` for risky changes; it runs two vendors and a falsifier that tries
-to tear down each finding. Static diagnostics on changed lines are synthesised
-into blocking work items even when no model mentioned them.
+Default to `quick` (one model). Use `dual` only for high-risk directories or
+before a release: it runs two models and a falsifier limited by default to P0/P1
+or security/memory-safety findings (`--falsify-scope off|high_risk|all`).
+Static diagnostics on changed lines are synthesised into blocking work items
+even when no model mentioned them. Docs, tests and formatting-only hunks are
+skipped by default.
 
 ## Reading the work order
 

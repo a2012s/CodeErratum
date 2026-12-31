@@ -174,3 +174,48 @@ def test_retry_after_is_honoured_and_capped():
         )
         == 0.5
     )
+
+
+@pytest.mark.asyncio
+async def test_output_cap_applies_to_repair_attempt_too(monkeypatch):
+    """A capped chatty model must not double its way past the cap on retry."""
+    provider = OpenAICompatProvider("http://localhost", "key")
+    provider.max_output_tokens = 512
+    seen: list[int] = []
+
+    async def fake_post(payload):
+        seen.append(payload["max_tokens"])
+        return {
+            "choices": [{"message": {"content": "{}"}, "finish_reason": "length"}],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 5},
+        }
+
+    monkeypatch.setattr(provider, "_post", fake_post)
+    with pytest.raises(ValueError, match="parse failed"):
+        await provider.complete("m", [{"role": "user", "content": "x"}], schema=LLMReview)
+    assert seen == [512, 512]
+
+
+@pytest.mark.asyncio
+async def test_output_cap_clamps_the_requested_budget(monkeypatch):
+    provider = OpenAICompatProvider("http://localhost", "key")
+    provider.max_output_tokens = 256
+    seen: list[int] = []
+
+    async def fake_post(payload):
+        seen.append(payload["max_tokens"])
+        return {
+            "choices": [
+                {
+                    "message": {"content": LLMReview(summary="ok", findings=[]).model_dump_json()},
+                    "finish_reason": "stop",
+                }
+            ],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 5},
+        }
+
+    monkeypatch.setattr(provider, "_post", fake_post)
+    await provider.complete(
+        "m", [{"role": "user", "content": "x"}], schema=LLMReview, max_tokens=8192
+    )
+    assert seen == [256]
