@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+## [0.8.2] — 2026-12-31
+
+- **真 bug 回流闭环**：新增 `codeerratum regress`，从 `accepted` 裁决生成可追溯的
+  回归卡片（`.codeerratum/regressions.md`，只追加、按 finding id 幂等）、`pytest.skip`
+  占位骨架（`--tests-dir`，已存在文件不覆盖）与重复确认模式的候选规范（`--append-rules`，
+  沿用 4000 字符上限的拒绝写入契约）。`suggest-rules` 负责驳回方向，本命令补齐确认方向。
+- **逃逸缺陷率**：新增 `escaped_defects` 账本与 `escape` / `escape-close` 命令，登记绕过
+  审查漏到 prod/test/user 的真缺陷，并关联新增规则或回归用例。`stats` 输出逃逸缺陷率
+  （逃逸 / 已知真缺陷）、Wilson 95% CI、样本量警告与未闭合条数；口径明确标注为可观测
+  下界，不冒充绝对漏检率。
+- `release.yml` 注释更正：PyPI 项目不存在时也能用 **pending publisher** 走 OIDC 首次
+  发布建项目，不需要 API token。
+
 ## [0.8.1] — 2026-12-31
 
 - **GitHub Action 可强制门禁**：`action.yml` 新增 `fail-on-blocking` 输入（默认

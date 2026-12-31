@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import math
 import sqlite3
+import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
@@ -118,6 +119,17 @@ class ReviewStore:
                     model_id TEXT NOT NULL,
                     count INTEGER NOT NULL,
                     PRIMARY KEY (run_id, reason, model_id)
+                );
+                CREATE TABLE IF NOT EXISTS escaped_defects (
+                    id TEXT PRIMARY KEY,
+                    finding_id TEXT,
+                    file TEXT,
+                    category TEXT,
+                    claim TEXT NOT NULL,
+                    source TEXT NOT NULL,
+                    rule TEXT,
+                    regression TEXT,
+                    created_at TEXT NOT NULL
                 );
                 CREATE TABLE IF NOT EXISTS unit_cache (
                     cache_key TEXT PRIMARY KEY,
@@ -387,6 +399,73 @@ class ReviewStore:
             ).fetchall()
         return [dict(r) for r in rows]
 
+    def accepted_rows(self) -> list[dict]:
+        """Human-confirmed true positives — the source for regression cases."""
+        with self._conn() as conn:
+            rows = conn.execute(
+                "SELECT * FROM findings WHERE status = 'accepted' ORDER BY created_at DESC, id"
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def add_escaped_defect(
+        self,
+        claim: str,
+        source: str,
+        file: str = "",
+        category: str = "",
+        finding_id: str | None = None,
+        rule: str | None = None,
+        regression: str | None = None,
+    ) -> str:
+        """Record a real defect that reached prod/test outside the review loop."""
+        defect_id = uuid.uuid4().hex[:12]
+        created_at = datetime.now(UTC).isoformat()
+        with self._conn() as conn:
+            conn.execute(
+                "INSERT INTO escaped_defects "
+                "(id, finding_id, file, category, claim, source, rule, regression, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    defect_id,
+                    finding_id,
+                    file,
+                    category,
+                    claim,
+                    source,
+                    rule,
+                    regression,
+                    created_at,
+                ),
+            )
+        return defect_id
+
+    def escaped_defects(self) -> list[dict]:
+        with self._conn() as conn:
+            rows = conn.execute(
+                "SELECT * FROM escaped_defects ORDER BY created_at DESC, id"
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def link_escape_closure(
+        self, defect_id: str, rule: str | None = None, regression: str | None = None
+    ) -> bool:
+        """Attach the new rule / regression case that closes an escaped defect."""
+        with self._conn() as conn:
+            row = conn.execute(
+                "SELECT rule, regression FROM escaped_defects WHERE id = ?", (defect_id,)
+            ).fetchone()
+            if row is None:
+                return False
+            conn.execute(
+                "UPDATE escaped_defects SET rule = ?, regression = ? WHERE id = ?",
+                (
+                    rule if rule is not None else row["rule"],
+                    regression if regression is not None else row["regression"],
+                    defect_id,
+                ),
+            )
+            return True
+
     def set_status(self, finding_id: str, status: str, reason: str = "") -> bool:
         with self._conn() as conn:
             cur = conn.execute(
@@ -535,6 +614,18 @@ class ReviewStore:
             ).fetchall()
             n_runs = conn.execute("SELECT COUNT(*) FROM runs").fetchone()[0]
             decided = accepted + rejected
+            escaped = conn.execute("SELECT COUNT(*) FROM escaped_defects").fetchone()[0]
+            escaped_closed = conn.execute(
+                "SELECT COUNT(*) FROM escaped_defects "
+                "WHERE rule IS NOT NULL OR regression IS NOT NULL"
+            ).fetchone()[0]
+            escape_by_source = conn.execute(
+                "SELECT source, COUNT(*) AS n FROM escaped_defects GROUP BY source ORDER BY n DESC"
+            ).fetchall()
+            # Observable denominator: real defects we know about (review-accepted
+            # plus defects discovered outside the loop). Defects nobody ever found
+            # are invisible by definition, so this is not an absolute miss rate.
+            known_true_defects = accepted + escaped
         return {
             "runs": n_runs,
             "findings_total": total,
@@ -543,6 +634,13 @@ class ReviewStore:
             "acceptance_rate": round(accepted / decided, 3) if decided else None,
             "verdicts_total": decided,
             "acceptance_ci95": wilson_interval(accepted, decided),
+            "escaped_total": escaped,
+            "escaped_closed": escaped_closed,
+            "escaped_unclosed": escaped - escaped_closed,
+            "known_true_defects": known_true_defects,
+            "escape_rate": round(escaped / known_true_defects, 3) if known_true_defects else None,
+            "escape_ci95": wilson_interval(escaped, known_true_defects),
+            "escape_by_source": [dict(r) for r in escape_by_source],
             "by_category": [dict(r) for r in by_category],
             "by_model": [dict(r) for r in by_model],
             "by_model_roles": [dict(r) for r in by_model_roles],

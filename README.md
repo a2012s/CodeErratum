@@ -37,7 +37,7 @@ Success criterion: sample 10 findings at random; at least 7 must be executed cor
 ## Status
 
 - **Phases 1–7 implemented and tested** (full regression suite + real-HTTP end-to-end + CI)
-- Commands: `review` (write the work order) / `delegate-prepare` + `delegate-commit` (zero-config review driven by the host agent's own model) / `pr` (post to a pull request) / `pr-collect` (read maintainer verdicts back off a PR) / `docs` (module map + signature drift) / `mcp` (stdio server for coding agents) / `ui` (local web UI) / `desktop` / `accept` / `reject` / `reconcile` (collect execution outcomes) / `resume` (continue a run without re-paying) / `eval` (offline scoring) / `suggest-rules` (rejection patterns → candidate rules) / `stats` / `compare`
+- Commands: `review` (write the work order) / `delegate-prepare` + `delegate-commit` (zero-config review driven by the host agent's own model) / `pr` (post to a pull request) / `pr-collect` (read maintainer verdicts back off a PR) / `docs` (module map + signature drift) / `mcp` (stdio server for coding agents) / `ui` (local web UI) / `desktop` / `accept` / `reject` / `reconcile` (collect execution outcomes) / `resume` (continue a run without re-paying) / `eval` (offline scoring) / `suggest-rules` (rejection patterns → candidate rules) / `regress` (accepted bugs → regression cases & rules) / `escape` + `escape-close` (escaped defect ledger & closure) / `stats` / `compare`
 - Written in Python ≥3.11; symbol-level review for Python, file-level for everything else; any OpenAI-compatible provider (cloud or local); `correctness` lens
 - Three review modes: `quick` (single model) / `dual` (two models + falsification) / `committee` (three models)
 - No Docker. Three environment variables get a single model running — including a local Ollama endpoint; multi-model uses one JSON config
@@ -355,6 +355,26 @@ excluded from model precision/recall in `eval`, reported separately as `static_f
 **The reviewer does not block a merge by itself** —
 it emits a signal for a PR check or a downstream coding agent to enforce. Turn the flag on in
 the job that should own that decision; leave it off when you only want the report.
+
+### Feedback closure and escape defect rate
+
+```bash
+codeerratum regress                                        # preview regression cards for accepted findings
+codeerratum regress --write --tests-dir tests/regressions --append-rules
+codeerratum escape --claim "NULL deref in prod" --source prod
+codeerratum escape-close <id> --regression tests/test_regression_...py
+```
+
+`suggest-rules` mines *rejected* findings (false positives) into prompt rules. `regress`
+closes the opposite direction: human-accepted true positives become append-only, idempotent
+regression cards under `.codeerratum/regressions.md`, optional `pytest.skip` skeletons
+(existing files are never overwritten — the skeleton is not closure until you add a real
+assertion), and candidate house rules for repeated (scope, category) patterns. `escape`
+records a real defect discovered outside the review loop (prod / test / user), and
+`escape-close` links the new rule or regression case that closes it. `stats` then reports
+the **escape defect rate** (escaped / known true defects) with a Wilson 95% CI and a
+small-sample warning. The denominator only contains observable defects, so this is a
+lower bound, not an absolute miss rate.
 
 ### Offline scoring and the nightly curve
 

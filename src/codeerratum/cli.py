@@ -31,6 +31,14 @@ from .pipeline import (
     find_repo_root,
     store_for,
 )
+from .regress import (
+    REGRESSIONS_FILE,
+    append_accepted_rules,
+    append_cases,
+    build_accepted_rules,
+    render_case,
+    write_test_skeletons,
+)
 from .report import gate_sections
 from .report.outcomes import apply_outcomes, parse_outcomes
 from .review import MAX_HOUSE_RULES_CHARS
@@ -1085,6 +1093,31 @@ def stats() -> None:
         console.print(f"采纳率：{rate:.1%}（裁决样本 n={n}，95% CI {low:.1%}–{high:.1%}）")
         if n < 30:
             console.print("[yellow]样本少于 30 条裁决：这个比率只是占位，不能当结论。[/yellow]")
+    esc = s.get("escaped_total", 0)
+    known = s.get("known_true_defects", 0)
+    esc_rate = s.get("escape_rate")
+    if esc_rate is None:
+        console.print("\n逃逸缺陷率：尚无已知真缺陷（用 accept 或 escape 登记）")
+    else:
+        low, high = s["escape_ci95"]
+        console.print(
+            f"\n逃逸缺陷率：{esc_rate:.1%}（逃逸 {esc} / 已知真缺陷 {known}，"
+            f"95% CI {low:.1%}–{high:.1%}）"
+        )
+        console.print(
+            "[dim]口径：已知真缺陷 = 人工采纳 + 登记逃逸；未发现的缺陷天然不可观测，"
+            "这是可观测下界而非绝对漏检率。[/dim]"
+        )
+        if known < 30:
+            console.print(
+                "[yellow]样本少于 30 条已知真缺陷：这个比率只是占位，不能当结论。[/yellow]"
+            )
+        unclosed = s.get("escaped_unclosed", 0)
+        if unclosed:
+            console.print(
+                f"[yellow]{unclosed} 条逃逸缺陷尚未关联新规则或回归用例；"
+                "用 escape-close 闭合。[/yellow]"
+            )
     if s["by_category"]:
         console.print("\n[bold]按分类（total / rejected）[/bold]")
         for row in s["by_category"][:10]:
@@ -1316,3 +1349,145 @@ def suggest_rules(
         console.print(f"[dim]{path} 已包含这些规则，未重复追加。[/dim]")
     else:
         console.print(f"[green]已追加 {added} 条到 {path}（只追加，旧内容原样保留）[/green]")
+
+
+@app.command()
+def regress(
+    repo: Path = typer.Option(Path("."), "--repo", help="仓库路径"),
+    write: bool = typer.Option(False, "--write", help=f"把回归卡片追加写入 {REGRESSIONS_FILE}"),
+    tests_dir: Path | None = typer.Option(
+        None, "--tests-dir", help="同时生成 pytest 骨架的目录（已存在文件不覆盖）"
+    ),
+    append_rules_flag: bool = typer.Option(
+        False, "--append-rules", help=f"把重复确认的模式追加写入 {HOUSE_RULES_FILE}"
+    ),
+    min_count: int = typer.Option(2, "--min", help="同一目录+分类被确认几次才算模式"),
+) -> None:
+    """把已采纳的真 bug 回流成回归用例卡片与候选规则。"""
+    repo_root = _resolve_repo_or_exit(repo)
+    rows = _store(repo_root).accepted_rows()
+    if not rows:
+        console.print("[yellow]暂无已采纳 finding。先用 accept 或 reconcile 确认真 bug。[/yellow]")
+        return
+
+    if not (write or tests_dir is not None or append_rules_flag):
+        console.print(f"[bold]候选回归用例（{len(rows)} 条已采纳）[/bold]\n")
+        for row in rows[:5]:
+            console.print(render_case(row))
+        if len(rows) > 5:
+            console.print(f"[dim]… 其余 {len(rows) - 5} 条略[/dim]")
+        console.print(
+            f"\n[dim]预览模式。加 --write 追加到 {REGRESSIONS_FILE}，"
+            "--tests-dir <dir> 生成 pytest 骨架，--append-rules 追加候选规则。[/dim]"
+        )
+        return
+
+    if write:
+        path = repo_root / REGRESSIONS_FILE
+        try:
+            added, dup = append_cases(path, rows)
+        except OSError as exc:
+            console.print(f"[red]无法写入 {path}: {exc}[/red]")
+            raise typer.Exit(1) from exc
+        console.print(f"[green]回归卡片：新增 {added} 条，已存在 {dup} 条 → {path}[/green]")
+
+    if tests_dir is not None:
+        target = tests_dir if tests_dir.is_absolute() else repo_root / tests_dir
+        try:
+            added, skipped = write_test_skeletons(target, rows)
+        except OSError as exc:
+            console.print(f"[red]无法写入 {target}: {exc}[/red]")
+            raise typer.Exit(1) from exc
+        console.print(
+            f"[green]pytest 骨架：新增 {added} 个，未覆盖 {skipped} 个 → {target}[/green]\n"
+            "[dim]骨架以 pytest.skip 占位；把断言补进去才算真正闭环。[/dim]"
+        )
+
+    if append_rules_flag:
+        suggestions = build_accepted_rules(rows, min_count=min_count)
+        if not suggestions:
+            console.print(f"[yellow]暂无达到阈值（≥{min_count} 次）的确认模式。[/yellow]")
+            return
+        path = repo_root / HOUSE_RULES_FILE
+        try:
+            added, overflow = append_accepted_rules(path, [s["rule"] for s in suggestions])
+        except OSError as exc:
+            console.print(f"[red]无法写入 {path}: {exc}[/red]")
+            raise typer.Exit(1) from exc
+        if overflow:
+            console.print(
+                f"[red]{path} 追加后会超出 {MAX_HOUSE_RULES_CHARS} 字符上限约 {overflow} 字。"
+                "请先精简旧规范再重试（不会替你截断）。[/red]"
+            )
+            raise typer.Exit(1)
+        console.print(
+            f"[green]候选规则：新增 {added} 条 → {path}[/green]"
+            if added
+            else f"[dim]{path} 已包含这些规则，未重复追加。[/dim]"
+        )
+
+
+@app.command()
+def escape(
+    claim: str = typer.Option("", "--claim", help="逃逸缺陷描述；使用 --finding 时可省略"),
+    finding: str = typer.Option("", "--finding", help="关联的 finding id 前缀"),
+    source: str = typer.Option("prod", "--source", help="发现环境：prod | test | user"),
+    file: str = typer.Option("", "--file", help="相关文件路径"),
+    category: str = typer.Option("", "--category", help="缺陷分类"),
+    rule: str = typer.Option("", "--rule", help="已补充的规则或文件"),
+    regression: str = typer.Option("", "--regression", help="已补充的回归用例"),
+    repo: Path = typer.Option(Path("."), "--repo", help="仓库路径"),
+) -> None:
+    """登记一条绕过审查、逃逸到线上/测试环境的真缺陷。"""
+    if source not in {"prod", "test", "user"}:
+        console.print("[red]--source 只能是 prod / test / user[/red]")
+        raise typer.Exit(1)
+    store = _store(_resolve_repo_or_exit(repo))
+    finding_id: str | None = None
+    if finding:
+        found = store.find_finding(finding)
+        if not found:
+            console.print(f"[red]No finding starts with {finding}[/red]")
+            raise typer.Exit(1)
+        f = found[0]
+        finding_id = f["id"]
+        claim = claim or str(f.get("claim") or "")
+        file = file or str(f.get("file") or "")
+        category = category or str(f.get("category") or "")
+        if f.get("status") != "accepted":
+            console.print("[yellow]关联 finding 尚未 accepted；仍按真缺陷登记。[/yellow]")
+    if not claim.strip():
+        console.print("[red]需要 --claim 或 --finding 来登记逃逸缺陷[/red]")
+        raise typer.Exit(1)
+    defect_id = store.add_escaped_defect(
+        claim=claim.strip(),
+        source=source,
+        file=file,
+        category=category,
+        finding_id=finding_id,
+        rule=rule or None,
+        regression=regression or None,
+    )
+    console.print(f"[green]已登记逃逸缺陷 {defect_id}（{source}）：{claim.strip()}[/green]")
+    console.print(
+        "[dim]闭环要求：补一条规则或一个回归用例，再用 "
+        f"escape-close {defect_id} --rule <路径> / --regression <路径> 关联。[/dim]"
+    )
+
+
+@app.command(name="escape-close")
+def escape_close(
+    defect_id: str = typer.Argument(..., help="逃逸缺陷 id"),
+    rule: str = typer.Option("", "--rule", help="新增的规则或文件路径"),
+    regression: str = typer.Option("", "--regression", help="新增的回归用例路径"),
+    repo: Path = typer.Option(Path("."), "--repo", help="仓库路径"),
+) -> None:
+    """把逃逸缺陷与新规则或回归用例关联，完成防线闭环。"""
+    if not rule and not regression:
+        console.print("[red]至少提供 --rule 或 --regression 之一[/red]")
+        raise typer.Exit(1)
+    store = _store(_resolve_repo_or_exit(repo))
+    if not store.link_escape_closure(defect_id, rule or None, regression or None):
+        console.print(f"[red]找不到逃逸缺陷 {defect_id}[/red]")
+        raise typer.Exit(1)
+    console.print(f"[green]已闭合逃逸缺陷 {defect_id}。[/green]")

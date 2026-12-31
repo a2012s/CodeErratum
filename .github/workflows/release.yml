@@ -1,11 +1,14 @@
 name: Publish to PyPI
 
 # Manual trigger on purpose. PyPI Trusted Publishing must be configured once at
-# pypi.org (project `codeerratum` → Publishing → add a GitHub publisher: repo
-# `a2012s/CodeErratum`, workflow `release.yml`, environment `pypi`) before this
-# can succeed. A workflow that fires on every tag while that one-time setup is
-# missing just turns each release red, so it stays manual until then. Once the
-# publisher exists, change the trigger to:
+# pypi.org/manage/account/publishing/ — as a *pending* publisher while the
+# `codeerratum` project does not exist yet (PyPI Project Name: codeerratum,
+# Owner: a2012s, Repository name: CodeErratum, Workflow name: release.yml,
+# Environment name: pypi). The first publish creates the project and converts
+# the pending publisher into a normal one; no PyPI API token is needed. A
+# workflow that fires on every tag while that one-time setup is missing just
+# turns each release red, so it stays manual until then. Once the publisher
+# exists, change the trigger to:
 #
 #   on:
 #     push:

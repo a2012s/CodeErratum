@@ -37,7 +37,7 @@
 ## 当前状态
 
 - **第一至七期已实现并通过测试**（完整回归套件 + 真实 HTTP 端到端验证 + CI）
-- 可用命令：`review`（出工单）/ `delegate-prepare` + `delegate-commit`（零配置审查，用宿主 agent 自己的模型）/ `pr`（贴到 PR）/ `pr-collect`（回收 PR 侧裁决）/ `docs`（模块文档与签名漂移）/ `mcp`（给 agent 用的 stdio 服务）/ `ui`（本地图形界面）/ `desktop` / `accept` / `reject` / `reconcile`（回收执行结果）/ `resume`（续跑）/ `eval`（离线评测）/ `suggest-rules`（驳回模式转候选规范）/ `stats` / `compare`
+- 可用命令：`review`（出工单）/ `delegate-prepare` + `delegate-commit`（零配置审查，用宿主 agent 自己的模型）/ `pr`（贴到 PR）/ `pr-collect`（回收 PR 侧裁决）/ `docs`（模块文档与签名漂移）/ `mcp`（给 agent 用的 stdio 服务）/ `ui`（本地图形界面）/ `desktop` / `accept` / `reject` / `reconcile`（回收执行结果）/ `resume`（续跑）/ `eval`（离线评测）/ `suggest-rules`（驳回模式转候选规范）/ `regress`（accepted 真 bug 转回归用例与规则）/ `escape` + `escape-close`（逃逸缺陷登记与闭环）/ `stats` / `compare`
 - 实现语言 Python ≥3.11；Python 走符号级审查，其他语言走文件级；OpenAI 兼容 provider（云端或本地）；correctness 视角
 - 三种审查模式：`quick`（单模型）/ `dual`（双模型+证伪）/ `committee`（三模型）
 - 不依赖 Docker；单模型三环境变量即可跑通（含本地 Ollama），多模型用 JSON 配置
@@ -363,6 +363,21 @@ codeerratum suggest-rules --min 3 --append
 同一目录、同一分类被反复驳回时聚成候选项目规范，追加写 `.codeerratum/rules.md`：旧内容
 逐字保留、重复行跳过（幂等）、超过加载上限时拒绝写入并报出超出量，而不是写了再被截断。
 这是闭环数据第二次反哺审查——第一次是改路由分数，这一次是改提示词。
+
+**另一个方向：已确认的真 bug 回流成回归防线。**
+
+```bash
+codeerratum regress                                        # 预览已采纳 finding 的回归卡片
+codeerratum regress --write --tests-dir tests/regressions --append-rules
+codeerratum escape --claim "线上空指针" --source prod        # 登记绕过审查的逃逸缺陷
+codeerratum escape-close <id> --regression tests/test_regression_...py
+```
+
+`regress` 从 `accepted` 裁决生成可追溯的回归卡片（`.codeerratum/regressions.md`，只追加、
+按 finding id 幂等）和 `pytest.skip` 占位骨架（已存在文件不覆盖，补上断言才算闭环），
+并把反复确认的 (目录, 分类) 模式聚成候选规范。`escape` 登记漏到线上/测试/用户侧的真缺陷，
+`escape-close` 关联新规则或回归用例。`stats` 随之输出**逃逸缺陷率**（逃逸数 / 已知真缺陷数，
+附 Wilson 95% CI 与样本量警告）；分母只含可观测到的真缺陷，是可观测下界而非绝对漏检率。
 
 两个 bug 的自造样本太小，不足以给审查质量排序。想要一个真实的外部基准，用
 [AACR-Bench](https://github.com/alibaba/aacr-bench)（151 个 PR、944 条专家标注、10 种语言）：

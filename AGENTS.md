@@ -86,6 +86,7 @@ zlib.error: Error -3 while decompressing data: incorrect header check
 | 解析健康度 | `providers/openai_compat.py` 的 `parse_stats`，由 orchestrator 汇总进 `comparison["parse"]` |
 | 架构依赖契约 | `scripts/check_arch.py`（CI 强制） |
 | GitHub Action 门禁开关 | `action.yml` 的 `fail-on-blocking` 输入，透传 `codeerratum pr --fail-on-blocking` |
+| 真 bug 回流 / 逃逸缺陷闭环 | `regress.py`、`store/sqlite.py::escaped_defects`、`cli.py` 的 `regress` / `escape` / `escape-close` |
 
 ## 测试入口
 
