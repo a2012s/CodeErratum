@@ -1,0 +1,40 @@
+{
+  "_说明": [
+    "check-test-gap.mjs 的豁免表：这里列出的源文件不再进缺口清单。",
+    "只允许三类进表：入口/装配、纯数据模型（由协议 fixture 契约测试间接覆盖）、无逻辑的薄封装。",
+    "每条豁免都要在 note 里写清「谁替它验的」，否则下一次分不清「已决定不补」和「还没人看」。",
+    "带状态机或业务判断的文件不要进表，宁可留在清单里当待办。"
+  ],
+  "py": [],
+  "ts": [],
+  "swift": [
+    {
+      "path": "macos/Sources/PiMacKit/Model/HTTPModels.swift",
+      "note": "纯 Codable DTO，无逻辑分支；解码路径由 ProtocolFixtureTests 走真实 JSONDecoder 覆盖"
+    },
+    {
+      "path": "macos/Sources/PiMacKit/Model/ChatModels.swift",
+      "note": "纯 Codable DTO；同上，字段名写错时 fixture 解码会失败"
+    },
+    {
+      "path": "macos/Sources/PiMacKit/Model/PermissionModels.swift",
+      "note": "纯 Codable DTO；同上"
+    },
+    {
+      "path": "macos/Sources/PiMacKit/Model/BridgeModels.swift",
+      "note": "纯 Codable DTO；同上"
+    },
+    {
+      "path": "macos/Sources/PiMacKit/Model/BridgeMessages.swift",
+      "note": "纯 Codable DTO（41 行）；同上"
+    },
+    {
+      "path": "macos/Sources/PiMacKit/Support/PiLog.swift",
+      "note": "薄封装：转调 os.Logger 的几行包装，无判断逻辑；真实输出在 PiMacSmoke 里可见"
+    },
+    {
+      "path": "macos/Sources/PiMacKit/Support/SystemNotifier.swift",
+      "note": "薄封装（39 行）：拼 osascript 参数并起子进程，行为靠人工点一次通知验收（HUMAN-ACCEPTANCE UX 类）"
+    }
+  ]
+}

@@ -62,12 +62,18 @@ node scripts/check-test-gap.mjs --json       # 喂给 agent 排优先级
 
 首次实跑（HEAD `280a188`）结果：Python 与 TS 零缺口，Swift 报 9 个，其中 `BridgeClient.swift` 经校准后已排除——它在 `macos/Tests` 里 0 命中，但在 `macos/Sources/PiMacSmoke/main.swift` 里被真实驱动，属于"只有 smoke 才碰得到"的传输层。脚本因此把验证面定义为 `macos/Tests` + `PiMacSmoke`。这次校准本身就是方法论的一部分：**误报要在真实代码上校，不要在脑子里推**。
 
-剩余 9 个分两类，处理方式不同：
+9 个已按「谁替它验的」分流，现在清单只剩 2 条：
 
-- `Model/` 下 5 个 Codable 模型（`HTTPModels` / `ChatModels` / `PermissionModels` / `BridgeModels` / `BridgeMessages`）：由 `ProtocolFixtureTests` 走真实解码路径间接触达。要么补一条按 schema 分发到具体模型的断言，要么进豁免表并写明"由 fixture 契约测试覆盖"。
-- `Support/`、`Transport/` 下 4 个（`PiLog` / `SystemNotifier` / `WebSocketOpenCenter` / `BridgeEvents`）：薄封装可以直接豁免；`WebSocketOpenCenter` 与 `BridgeEvents` 带状态机（断线续传 `stream.resend` / `lastSeq`），值得单独补一条"乱序与重连"用例。
+| 处置 | 文件 | 理由 |
+|---|---|---|
+| 已豁免 | `Model/` 下 5 个 Codable 模型 | 由 `ProtocolFixtureTests` 走真实 `JSONDecoder` 覆盖，字段名写错即解码失败 |
+| 已豁免 | `Support/PiLog` / `Support/SystemNotifier` | 薄封装，无判断逻辑；后者靠人工点一次通知验收 |
+| **待补** | `Support/WebSocketOpenCenter`（137 行） | 带状态机：断线重连、`stream.resend` 按 `lastSeq` 续传 |
+| **待补** | `Transport/BridgeEvents`（113 行） | 事件分派与乱序处理，拼错事件名会静默失效 |
 
-豁免写在 `scripts/test-gap-allow.json`，只允许入口、装配、薄封装三类，且这张表本身要能被 review 看到——豁免表变成垃圾场，是这个工具最常见的死法。
+豁免写在 `scripts/test-gap-allow.json`，格式是 `{ path, note }`——note 记「谁替它验的」，缺 note 的条目脚本会在汇总里点名。只允许入口/装配、纯数据模型、无逻辑薄封装三类进表；带状态机或业务判断的一律留在清单里当待办，宁可看着碍眼也别豁免掉。豁免表变成垃圾场，是这个工具最常见的死法。
+
+这一步已挂进 `scripts/check-all.sh`（`step "测试缺口（仅报告）"`），所以它每次提交都会跟着 L0 跑一遍——只写进 `AGENTS.md` 的「必跑」清单里是不够的，"记得跑"等于不跑。
 
 ---
 

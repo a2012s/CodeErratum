@@ -41,15 +41,29 @@ const langArgIdx = args.indexOf('--lang')
 const ONLY_LANG = langArgIdx >= 0 ? args[langArgIdx + 1] : ''
 
 const ALLOW_PATH = 'scripts/test-gap-allow.json'
-let ALLOW = { py: [], swift: [], ts: [] }
+let RAW_ALLOW = { py: [], swift: [], ts: [] }
 if (fs.existsSync(ALLOW_PATH)) {
   try {
-    ALLOW = { ...ALLOW, ...JSON.parse(fs.readFileSync(ALLOW_PATH, 'utf8')) }
+    RAW_ALLOW = { ...RAW_ALLOW, ...JSON.parse(fs.readFileSync(ALLOW_PATH, 'utf8')) }
   } catch (err) {
     console.error(`✗ ${ALLOW_PATH} 解析失败：${err.message}`)
     process.exit(2)
   }
 }
+
+// 每条豁免可以是纯路径字符串，也可以是 { path, note }：note 用来记「谁替它验的」。
+// 缺 note 的豁免会在汇总里点名——豁免表变成垃圾场，通常就是从「写了路径、没写理由」开始的。
+function toAllowMap(section) {
+  const m = new Map()
+  for (const item of section || []) {
+    if (typeof item === 'string') m.set(item, '')
+    else if (item && typeof item.path === 'string') m.set(item.path, item.note || '')
+  }
+  return m
+}
+const ALLOW = { py: toAllowMap(RAW_ALLOW.py), swift: toAllowMap(RAW_ALLOW.swift), ts: toAllowMap(RAW_ALLOW.ts) }
+const allowTotal = ALLOW.py.size + ALLOW.swift.size + ALLOW.ts.size
+const allowNoNote = [...ALLOW.py, ...ALLOW.swift, ...ALLOW.ts].filter(([, note]) => !note).length
 
 function walk(dir, ext, out = []) {
   if (!fs.existsSync(dir)) return out
@@ -98,7 +112,7 @@ if (!ONLY_LANG || ONLY_LANG === 'py') {
   const testFiles = walk('picore/tests', '.py')
   const tests = readAll(testFiles)
   for (const src of srcFiles) {
-    if (ALLOW.py.includes(src)) continue
+    if (ALLOW.py.has(src)) continue
     const stem = path.basename(src, '.py')
     const hit = hasDirectRef(stem, tests)
     if (!hit) {
@@ -116,7 +130,7 @@ if (!ONLY_LANG || ONLY_LANG === 'swift') {
   const testFiles = walk('macos/Tests', '.swift').concat(walk('macos/Sources/PiMacSmoke', '.swift'))
   const tests = readAll(testFiles)
   for (const src of srcFiles) {
-    if (ALLOW.swift.includes(src)) continue
+    if (ALLOW.swift.has(src)) continue
     // PiMacApp 是 App 壳，SwiftUI 视图不做单测，靠 PiMacSmoke 端到端验
     if (src.includes(`${path.sep}PiMacApp${path.sep}`)) continue
     const stem = path.basename(src, '.swift')
@@ -135,7 +149,7 @@ if (!ONLY_LANG || ONLY_LANG === 'ts') {
   )
   const tests = readAll(testFiles)
   for (const src of srcFiles) {
-    if (ALLOW.ts.includes(src)) continue
+    if (ALLOW.ts.has(src)) continue
     if (src.endsWith('main.tsx')) continue // 入口，靠 App.shell 覆盖
     const stem = path.basename(src).replace(/\.(ts|tsx)$/, '')
     const hit = hasDirectRef(stem, tests)
@@ -177,7 +191,7 @@ if (!results.length) {
 }
 console.log('-'.repeat(84))
 console.log(`合计缺口 ${results.length} 个` + (Object.keys(byLang).length ? `（${Object.entries(byLang).map(([k, v]) => `${k} ${v}`).join(' / ')}）` : ''))
-console.log(`HEAD ${payload.head}　豁免表 ${fs.existsSync(ALLOW_PATH) ? ALLOW_PATH : '未建'}`)
+console.log(`HEAD ${payload.head}　豁免 ${allowTotal} 个${allowNoNote ? `（其中 ${allowNoNote} 个没写 note，补上理由）` : ''}　表 ${fs.existsSync(ALLOW_PATH) ? ALLOW_PATH : '未建'}`)
 console.log('口径：静态直接引用；间接验证不算命中。这里报出来不等于一定没覆盖，人工判断补测或豁免。')
 
 if (STRICT && results.length) {

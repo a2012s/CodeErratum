@@ -41,6 +41,10 @@ step "协议事件名 ↔ 三端实现" bash -c 'node scripts/check-event-covera
 step "文档引用（符号名 + 规则自检）" node scripts/check-doc-refs.mjs --self-test
 step "基线只许减少" node scripts/check-baseline-growth.mjs
 step "重复代码（仅报告）" node scripts/check-dup.mjs --report-only
+# 覆盖率会被入口与装配代码抬起来，看不出"哪块根本没人碰"。这一步报出「测试里一次都没
+# 被直接引用的源文件」，只报告不阻断：口径与局限见 docs/AI_QUALITY_RULES.md §2。
+# 放在这里而不是只写进 AGENTS.md，是因为"记得跑"等于不跑——L0 是 commit 后必然发生的那一层。
+step "测试缺口（仅报告）" node scripts/check-test-gap.mjs
 if command -v semgrep >/dev/null 2>&1; then
   step "安全规则（只拦 ERROR）" semgrep --config semgrep/pi-guard.yml --severity ERROR --error --quiet
 else

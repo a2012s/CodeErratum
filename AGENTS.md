@@ -61,7 +61,7 @@ cd web && npx tsc --noEmit && npx vitest run        # 373 个单测 / 23 个文�
 
 ## 已知缺口（不要假装有覆盖）
 
-- **Swift 侧 9 个源文件没有直接单测**：`node scripts/check-test-gap.mjs` 报 9 个（不写死 commit，随时跑随时对）。5 个 `Model/` 下的 Codable 模型由 `ProtocolFixtureTests` 走真实解码路径间接覆盖，4 个 `Support`/`Transport` 薄封装（含带状态机的 `WebSocketOpenCenter`、`BridgeEvents`）尚无断言。清单与处理口径见 `docs/AI_QUALITY_RULES.md` §2。
+- **Swift 侧 2 个源文件没有直接单测**：`node scripts/check-test-gap.mjs` 现在只报 `WebSocketOpenCenter`（137 行）与 `BridgeEvents`（113 行），两者都带状态机（断线按 `lastSeq` 续传、事件分派与乱序）。其余 7 个已进 `scripts/test-gap-allow.json` 并写明「谁替它验的」。数量以实跑为准，别把这里当常数；口径见 `docs/AI_QUALITY_RULES.md` §2。
 - **Web 组件覆盖仍不厚**：`web/tests/` 23 个文件 373 个用例，`lib/` 与 `state/` 的纯逻辑已较密，UI 层 8 个文件覆盖首屏、聊天渲染、连接表单、文件/改动/检查点/工作树四页签、会话抽屉与行内 Markdown；但 sheet 内二级交互仍有盲区，且只出覆盖率报告、不设 thresholds 门槛。
 - **Swift 侧只有 `swift test`（101 个用例）+ 架构检查**：没有 semgrep 规则（semgrep 对 Swift 支持差）。视图层行为（含侧栏右键菜单、各类 sheet）靠人工点击验证，没有 UI 自动化。
 - **协议一致性只是单侧报警**：`schema ↔ fixtures` 有硬门禁（`scripts/gen-protocol-fixtures.mjs --check`，CI 与 `check-all.sh` 都跑）；但 `schema ↔ 三端实现` 仍靠 Python 侧 `test_schema.py` / `test_schema_fixtures.py`，没有"三端对同一 fixture 输出逐字段一致"的交叉断言。
