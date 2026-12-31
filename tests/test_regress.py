@@ -9,7 +9,14 @@ from typer.testing import CliRunner
 from codeerratum.cli import app
 from codeerratum.models import Anchor, Finding, FindingCollection, Suggestion
 from codeerratum.models.finding import DefectCategory, Lens, snippet_hash
-from codeerratum.regress import append_cases, render_case, render_pytest, skeleton_filename
+from codeerratum.regress import (
+    append_accepted_rules,
+    append_cases,
+    build_accepted_rules,
+    render_case,
+    render_pytest,
+    skeleton_filename,
+)
 from codeerratum.store import ReviewStore
 
 
@@ -94,6 +101,78 @@ def test_pytest_skeleton_is_compilable_and_skipped(tmp_path: Path):
     assert "pytest.skip(" in src
     assert "def test_regression_r_0123_abc_def():" in src
     assert "bad '''quote'''" in src
+
+
+def test_pytest_skeleton_stays_valid_with_quotes_and_backslashes():
+    rows = [
+        {"id": "0123-abc", "file": 'src/a"b.py', "claim": "fine", "category": "x"},
+        {"id": "0123-abc", "file": "src/a.py", "claim": "fine", "category": 'x"y'},
+        {
+            "id": "0123-abc",
+            "file": "src/a.py",
+            "claim": "bad \\N{not-a-name} and trailing \\",
+            "category": "x",
+        },
+    ]
+    for row in rows:
+        src = render_pytest(row)
+        compile(src, skeleton_filename(row), "exec")
+        assert "pytest.skip(" in src
+
+
+def test_escape_linked_to_accepted_finding_is_not_double_counted(tmp_path: Path):
+    store = ReviewStore(tmp_path / "feedback.db")
+    _seed_accepted(store)
+    store.add_escaped_defect("同一缺陷", "prod", file="src/api/a.py", finding_id="a" * 16)
+    s = store.stats()
+    assert s["accepted"] == 2
+    assert s["escaped_total"] == 1
+    assert s["known_true_defects"] == 2
+    assert abs(s["escape_rate"] - 0.5) < 0.001
+
+
+def test_accepted_rules_do_not_drift_when_confirmation_count_grows(tmp_path: Path):
+    path = tmp_path / "rules.md"
+    two = [
+        {"file": "src/api/a.py", "category": "boundary"},
+        {"file": "src/api/b.py", "category": "boundary"},
+    ]
+    first = [r["rule"] for r in build_accepted_rules(two, 2)]
+    assert append_accepted_rules(path, first) == (1, 0)
+
+    three = two + [{"file": "src/api/c.py", "category": "boundary"}]
+    second = [r["rule"] for r in build_accepted_rules(three, 2)]
+    assert append_accepted_rules(path, second) == (0, 0)
+
+    text = path.read_text(encoding="utf-8")
+    assert text.count("已被人工多次确认真 bug") == 1
+    assert "## regress 追加（已确认缺陷）" in text
+    assert "suggest-rules" not in text
+
+
+def test_cli_escape_ambiguous_prefix_refuses_to_guess(tmp_path: Path, monkeypatch):
+    from codeerratum.pipeline import store_for
+
+    monkeypatch.chdir(tmp_path)
+    store = store_for(tmp_path)
+    col = FindingCollection(
+        run_id="r2",
+        repo=".",
+        commit="abc12345",
+        model_id="m",
+        spec_level="L1",
+        findings=[
+            _finding("d" * 8 + "1" * 8, "src/api/a.py", DefectCategory.BOUNDARY),
+            _finding("d" * 8 + "2" * 8, "src/api/b.py", DefectCategory.BOUNDARY),
+        ],
+    )
+    store.save_run(col, "2026-01-01T00:00:00+00:00")
+    res = CliRunner().invoke(
+        app, ["escape", "--repo", str(tmp_path), "--finding", "dddddddd", "--claim", "x"]
+    )
+    assert res.exit_code == 1
+    assert "匹配到多条" in res.stdout
+    assert store.escaped_defects() == []
 
 
 def test_cli_regress_preview_then_write(tmp_path: Path, monkeypatch):

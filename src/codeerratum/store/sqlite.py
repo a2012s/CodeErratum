@@ -482,6 +482,22 @@ class ReviewStore:
             ).fetchall()
             return [dict(r) for r in rows]
 
+    def resolve_finding(self, raw_id: str) -> tuple[dict | None, str | None]:
+        """Resolve an exact id or a unique prefix without guessing between matches."""
+        finding_id = raw_id.strip().lower()
+        if not finding_id:
+            return None, "finding_id is required"
+        rows = self.find_finding(finding_id)
+        exact = [row for row in rows if row["id"] == finding_id]
+        if exact:
+            return exact[0], None
+        if len(rows) == 1:
+            return rows[0], None
+        if not rows:
+            return None, f"没有以 {raw_id} 开头的发现"
+        ids = ", ".join(row["id"] for row in rows)
+        return None, f"前缀 {raw_id} 匹配到多条发现，请给出更长的 id：{ids}"
+
     def adjudication_rows(self, run_id: str | None = None) -> list[dict]:
         """Every reported finding with its human verdict and the models that asserted it.
 
@@ -622,10 +638,16 @@ class ReviewStore:
             escape_by_source = conn.execute(
                 "SELECT source, COUNT(*) AS n FROM escaped_defects GROUP BY source ORDER BY n DESC"
             ).fetchall()
-            # Observable denominator: real defects we know about (review-accepted
-            # plus defects discovered outside the loop). Defects nobody ever found
-            # are invisible by definition, so this is not an absolute miss rate.
-            known_true_defects = accepted + escaped
+            # Observable denominator: distinct real defects we know about. An
+            # escaped defect already linked to an accepted finding is the same
+            # defect, so it must not be counted a second time via the accepted
+            # side. Defects nobody ever found are invisible by definition, so
+            # this is still an observable lower bound, not an absolute miss rate.
+            linked_accepted = conn.execute(
+                "SELECT COUNT(*) FROM escaped_defects e JOIN findings f ON f.id = e.finding_id "
+                "WHERE f.status = 'accepted'"
+            ).fetchone()[0]
+            known_true_defects = accepted + escaped - linked_accepted
         return {
             "runs": n_runs,
             "findings_total": total,

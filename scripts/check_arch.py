@@ -33,6 +33,7 @@ DOMAIN = frozenset(
     }
 )
 ENTRY = frozenset({"cli", "mcp", "web"})
+CLASSIFIED = FOUNDATION | DATA | DOMAIN | ENTRY
 
 
 @dataclass(frozen=True)
@@ -88,21 +89,45 @@ class Violation:
 
 
 def _imports(tree: ast.Module, package_parts: tuple[str, ...]) -> list[tuple[str, int]]:
-    """Return (top_level_package, lineno) for every internal import in a module."""
+    """Return (top_level_package, lineno) for every internal import in a module.
+
+    Covers ``import codeerratum.x``, ``from codeerratum import x``,
+    ``from codeerratum.x import y`` and all relative forms including
+    ``from .. import x`` (where the imported name, not a module, carries the
+    target package).
+    """
     found: list[tuple[str, int]] = []
     for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                parts = alias.name.split(".")
+                if parts[0] == "codeerratum" and len(parts) > 1:
+                    found.append((parts[1], node.lineno))
+            continue
         if not isinstance(node, ast.ImportFrom):
             continue
-        if node.module and node.module.startswith("codeerratum."):
-            found.append((node.module.split(".")[1], node.lineno))
-        elif node.level and node.module:
-            # For `src/codeerratum/pkg/file.py`, base = ("pkg",).
-            # level=1 stays in pkg; level=2 steps out one directory, etc.
-            up = package_parts[: len(package_parts) - (node.level - 1)]
-            found.append(((list(up) + node.module.split("."))[0], node.lineno))
-        elif node.level >= 2:
-            up = package_parts[: len(package_parts) - (node.level - 1)]
-            found.append((up[0] if up else "_root", node.lineno))
+        if node.level == 0:
+            parts = (node.module or "").split(".") if node.module else []
+            if not parts or parts[0] != "codeerratum":
+                continue
+            if len(parts) > 1:
+                found.append((parts[1], node.lineno))
+            else:
+                # `from codeerratum import cli, web`
+                for alias in node.names:
+                    found.append((alias.name.split(".")[0], node.lineno))
+            continue
+        # Relative import. For `src/codeerratum/pkg/file.py`, package_parts is
+        # ("pkg",): level=1 stays in pkg, level=2 steps out one directory, etc.
+        up = package_parts[: max(0, len(package_parts) - (node.level - 1))]
+        base = list(up) + (node.module.split(".") if node.module else [])
+        if base:
+            found.append((base[0], node.lineno))
+        else:
+            # `from .. import cli` at the top-level package: names are siblings
+            # under the codeerratum root.
+            for alias in node.names:
+                found.append((alias.name.split(".")[0], node.lineno))
     return found
 
 

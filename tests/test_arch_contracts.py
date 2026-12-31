@@ -64,3 +64,25 @@ def test_same_package_relative_import_is_allowed(tmp_path: Path):
 def test_missing_source_tree_fails_loudly(tmp_path: Path):
     with pytest.raises(ValueError, match="not a CodeErratum source tree"):
         check_arch.check(tmp_path)
+
+
+def test_import_statement_and_bare_relative_forms_are_checked(tmp_path: Path):
+    _write_module(
+        tmp_path,
+        "mcp/server.py",
+        "import codeerratum.cli\n"
+        "from codeerratum import cli as c\n"
+        "from .. import cli\n"
+        "from .. import web\n",
+    )
+    violations = check_arch.check(tmp_path)
+    assert len(violations) == 4
+    assert {v.rule_id for v in violations} == {"ARCH-004"}
+    assert [v.target for v in violations] == ["cli", "cli", "cli", "web"]
+
+
+def test_every_package_with_python_code_is_classified():
+    src = ROOT / "src" / "codeerratum"
+    for pkg in sorted(p for p in src.iterdir() if p.is_dir() and p.name != "__pycache__"):
+        if any(pkg.rglob("*.py")):
+            assert pkg.name in check_arch.CLASSIFIED, pkg.name

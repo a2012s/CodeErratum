@@ -490,19 +490,7 @@ def _tool_list_runs(args: dict) -> dict:
 
 def _resolve_finding(store, raw_id: str) -> tuple[dict | None, str | None]:
     """Resolve an exact id or a unique prefix without guessing between matches."""
-    finding_id = raw_id.strip().lower()
-    if not finding_id:
-        return None, "finding_id is required"
-    rows = store.find_finding(finding_id)
-    exact = [row for row in rows if row["id"] == finding_id]
-    if exact:
-        return exact[0], None
-    if len(rows) == 1:
-        return rows[0], None
-    if not rows:
-        return None, f"没有以 {raw_id} 开头的发现"
-    ids = ", ".join(row["id"] for row in rows)
-    return None, f"前缀 {raw_id} 匹配到多条发现，请给出更长的 id：{ids}"
+    return store.resolve_finding(raw_id)
 
 
 def _tool_get_finding(args: dict) -> dict:

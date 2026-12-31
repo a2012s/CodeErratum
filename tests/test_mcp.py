@@ -494,7 +494,10 @@ def test_record_escape_then_close_and_stats(repo):
     s = json.loads(stats["content"][0]["text"])
     assert s["escaped_total"] == 1
     assert s["escaped_unclosed"] == 0
-    assert s["escape_rate"] == 0.5  # 1 escaped / (1 accepted + 1 escaped)
+    # The escaped defect is linked to the accepted finding, so it is one distinct
+    # true defect in the denominator, not two.
+    assert s["known_true_defects"] == 1
+    assert s["escape_rate"] == 1.0
 
 
 def test_record_escape_without_claim_or_finding_is_an_error(repo):

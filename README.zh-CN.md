@@ -377,7 +377,8 @@ codeerratum escape-close <id> --regression tests/test_regression_...py
 按 finding id 幂等）和 `pytest.skip` 占位骨架（已存在文件不覆盖，补上断言才算闭环），
 并把反复确认的 (目录, 分类) 模式聚成候选规范。`escape` 登记漏到线上/测试/用户侧的真缺陷，
 `escape-close` 关联新规则或回归用例。`stats` 随之输出**逃逸缺陷率**（逃逸数 / 已知真缺陷数，
-附 Wilson 95% CI 与样本量警告）；分母只含可观测到的真缺陷，是可观测下界而非绝对漏检率。
+附 Wilson 95% CI 与样本量警告）；分母只含可观测到的真缺陷，且同一 finding 同时出现在
+采纳侧与逃逸侧时只计一次，是可观测下界而非绝对漏检率。
 
 两个 bug 的自造样本太小，不足以给审查质量排序。想要一个真实的外部基准，用
 [AACR-Bench](https://github.com/alibaba/aacr-bench)（151 个 PR、944 条专家标注、10 种语言）：

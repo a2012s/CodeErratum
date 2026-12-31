@@ -1105,8 +1105,8 @@ def stats() -> None:
             f"95% CI {low:.1%}–{high:.1%}）"
         )
         console.print(
-            "[dim]口径：已知真缺陷 = 人工采纳 + 登记逃逸；未发现的缺陷天然不可观测，"
-            "这是可观测下界而非绝对漏检率。[/dim]"
+            "[dim]口径：已知真缺陷 = 人工采纳 + 登记逃逸（同一 finding 不重复计）；"
+            "未发现的缺陷天然不可观测，这是可观测下界而非绝对漏检率。[/dim]"
         )
         if known < 30:
             console.print(
@@ -1445,11 +1445,10 @@ def escape(
     store = _store(_resolve_repo_or_exit(repo))
     finding_id: str | None = None
     if finding:
-        found = store.find_finding(finding)
-        if not found:
-            console.print(f"[red]No finding starts with {finding}[/red]")
+        f, problem = store.resolve_finding(finding)
+        if problem:
+            console.print(f"[red]{problem}[/red]")
             raise typer.Exit(1)
-        f = found[0]
         finding_id = f["id"]
         claim = claim or str(f.get("claim") or "")
         file = file or str(f.get("file") or "")

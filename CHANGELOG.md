@@ -12,6 +12,11 @@
 - `get_stats` 描述更新为包含 Wilson 95% CI 的采纳率与逃逸缺陷率，并提示样本少于 30
   时比率只是占位。
 - README 中英与 Agent Skill 同步为 13 个 MCP 工具；Skill 增加 "Closing the loop" 一节。
+- 修复当日自查发现的问题：pytest 骨架对引号/反斜杠做安全转义（不再生成语法非法文件）；
+  逃逸率分母对关联到 accepted finding 的缺陷去重；`check_arch.py` 覆盖 `import`、
+  `from codeerratum import x` 与 `from .. import x` 写法并加包分类元测试；
+  CLI `escape --finding` 歧义前缀改为报错；accepted 候选规则去掉计数并挂在独立标题下，
+  重复运行不漂移。
 
 ## [0.8.2] — 2026-12-31
 

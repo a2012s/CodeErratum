@@ -373,8 +373,8 @@ assertion), and candidate house rules for repeated (scope, category) patterns. `
 records a real defect discovered outside the review loop (prod / test / user), and
 `escape-close` links the new rule or regression case that closes it. `stats` then reports
 the **escape defect rate** (escaped / known true defects) with a Wilson 95% CI and a
-small-sample warning. The denominator only contains observable defects, so this is a
-lower bound, not an absolute miss rate.
+small-sample warning. The denominator only contains observable defects and counts a
+finding linked from both sides once, so this is a lower bound, not an absolute miss rate.
 
 ### Offline scoring and the nightly curve
 

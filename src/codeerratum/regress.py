@@ -39,6 +39,11 @@ def _one_line(text: str, limit: int = 300) -> str:
     return " ".join(str(text or "").split())[:limit]
 
 
+def _doc_line(text: object, limit: int = 300) -> str:
+    """One line safe to embed inside a triple-double-quoted docstring."""
+    return _one_line(str(text or ""), limit).replace("\\", "\\\\").replace('"""', "'''")
+
+
 def render_case(row: dict[str, Any]) -> str:
     fid = str(row.get("id") or "")
     return (
@@ -56,17 +61,20 @@ def render_case(row: dict[str, Any]) -> str:
 def render_pytest(row: dict[str, Any]) -> str:
     """A ruff-clean, skipped test skeleton for one accepted finding."""
     fid = str(row.get("id") or "")
-    claim = _one_line(row.get("claim"), 200).replace('"""', "'''")
-    file = _one_line(row.get("file"), 120)
-    category = _one_line(row.get("category"), 60)
+    claim = _doc_line(row.get("claim"), 200)
+    file = _doc_line(row.get("file"), 120)
+    category = _doc_line(row.get("category"), 60)
+    file_raw = _one_line(row.get("file"), 120)
+    category_raw = _one_line(row.get("category"), 60)
+    skip_message = f"把最小复现断言写进这里：{file_raw or '目标模块'} / {category_raw or '缺陷'}"
     return (
-        f'"""Regression skeleton for finding {fid[:12]}.\n\n'
+        f'"""Regression skeleton for finding {_doc_line(fid[:12], 12)}.\n\n'
         f"Confirmed defect: {claim}\n"
         f"Location: {file} | category: {category}\n"
         '"""\n\n'
         "import pytest\n\n\n"
         f"def test_regression_{_slug(fid)}():\n"
-        f'    pytest.skip("把最小复现断言写进这里：{file or "目标模块"} / {category or "缺陷"}")\n'
+        f"    pytest.skip({skip_message!r})\n"
     )
 
 
@@ -131,8 +139,11 @@ def build_accepted_rules(rows: list[dict[str, Any]], min_count: int = 2) -> list
             "scope": scope,
             "category": category,
             "count": count,
+            # Deliberately count-free: the line stays identical as more findings
+            # confirm the same pattern, so re-running is idempotent instead of
+            # appending "confirmed 2 times", "confirmed 3 times", ...
             "rule": (
-                f"- {scope}/ 下的 {category} 类问题已被人工确认 {count} 次："
+                f"- {scope}/ 下的 {category} 类问题已被人工多次确认真 bug："
                 "审查时优先检查，并把复现条件固化为回归用例。"
             ),
         }
@@ -145,4 +156,4 @@ def build_accepted_rules(rows: list[dict[str, Any]], min_count: int = 2) -> list
 
 def append_accepted_rules(path: Path, rules: list[str]) -> tuple[int, int]:
     """Append candidate rules with the same append-only / refuse-overflow contract."""
-    return append_rules(path, rules)
+    return append_rules(path, rules, heading="## regress 追加（已确认缺陷）")

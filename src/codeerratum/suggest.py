@@ -74,7 +74,9 @@ def render_rule(scope: str, category: str, count: int) -> str:
     )
 
 
-def plan_append(existing: str, rules: list[str]) -> tuple[str, int]:
+def plan_append(
+    existing: str, rules: list[str], heading: str = "## suggest-rules 追加"
+) -> tuple[str, int]:
     """Return (new_file_text, overflow_chars). Overflow > 0 refuses the write.
 
     Duplicate rule lines are skipped so re-running the command is idempotent;
@@ -88,20 +90,22 @@ def plan_append(existing: str, rules: list[str]) -> tuple[str, int]:
     fresh = [r for r in rules if r.strip() and r not in known]
     if not fresh:
         return existing, 0
-    block = "\n## suggest-rules 追加\n" + "\n".join(fresh) + "\n"
+    block = f"\n{heading}\n" + "\n".join(fresh) + "\n"
     combined = base + block
     if len(sanitize_house_rules(combined)) > MAX_HOUSE_RULES_CHARS:
         return existing, len(sanitize_house_rules(combined)) - MAX_HOUSE_RULES_CHARS
     return combined, 0
 
 
-def append_rules(path: Path, rules: list[str]) -> tuple[int, int]:
+def append_rules(
+    path: Path, rules: list[str], heading: str = "## suggest-rules 追加"
+) -> tuple[int, int]:
     """Append new rule lines. Returns (added, overflow); 0 added means nothing changed.
 
     A refusal (overflow > 0) leaves the file untouched — never half a block.
     """
     existing = path.read_text(encoding="utf-8") if path.is_file() else ""
-    combined, overflow = plan_append(existing, rules)
+    combined, overflow = plan_append(existing, rules, heading)
     if overflow:
         return 0, overflow
     if combined == existing:
