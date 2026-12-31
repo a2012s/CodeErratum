@@ -126,3 +126,55 @@ describe('历史页签：提交历史', () => {
     expect(screen.getByText('还没有提交。')).toBeInTheDocument();
   });
 });
+
+describe('历史页签：边界态', () => {
+  it('detached HEAD 时当前分支位置显示占位文案而不是空白', () => {
+    renderWith({
+      branches: { ...branches, current: null, detached: true, head: null, branches: [] },
+    });
+    expect(screen.getByTestId('pi-branch-head').textContent).toContain('（detached HEAD）');
+    expect(screen.getByTestId('pi-branch-head').textContent).toContain('HEAD —');
+    expect(screen.getByText(/还没有任何分支/)).toBeInTheDocument();
+  });
+
+  it('读取中提示与提交历史错误提示都渲染出来，且读取中不显示「还没有提交。」', () => {
+    renderWith({
+      branches: null,
+      branchesLoading: true,
+      gitLog: [],
+      gitLogLoading: true,
+      gitLogError: null,
+    });
+    expect(screen.getByText('读取中…')).toBeInTheDocument();
+    expect(screen.queryByText('还没有提交。')).toBeNull();
+
+    snapshotSpy.mockReturnValue(stateWith({ gitLog: [], gitLogLoading: false, gitLogError: '读取提交历史失败' }));
+    const { container } = render(<FilesScreen />);
+    expect(screen.getAllByText('读取提交历史失败').length).toBeGreaterThan(0);
+    expect(container).toBeTruthy();
+  });
+
+  it('「改动」页签顶部展示当前分支，点「切换 / 历史」跳到历史页签', async () => {
+    const user = userEvent.setup();
+    const setTab = vi.spyOn(appModel, 'setFilesTab').mockImplementation(() => undefined);
+    renderWith({ filesTab: 'diff' });
+    expect(screen.getByTestId('pi-branch-current').textContent).toContain('main');
+    await user.click(screen.getByTestId('pi-branch-open-history'));
+    expect(setTab).toHaveBeenCalledWith('history');
+  });
+
+  it('「改动」页签里 detached HEAD 也显示占位文案', () => {
+    renderWith({ filesTab: 'diff', branches: { ...branches, current: null, detached: true } });
+    expect(screen.getByTestId('pi-branch-current').textContent).toContain('（detached HEAD）');
+  });
+
+  it('刷新按钮同时重新拉分支与提交历史', async () => {
+    const user = userEvent.setup();
+    const loadBranches = vi.spyOn(appModel, 'loadBranches').mockResolvedValue();
+    const loadGitLog = vi.spyOn(appModel, 'loadGitLog').mockResolvedValue();
+    renderWith({});
+    await user.click(screen.getByTestId('pi-history-refresh'));
+    expect(loadBranches).toHaveBeenCalled();
+    expect(loadGitLog).toHaveBeenCalled();
+  });
+});

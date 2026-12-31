@@ -162,3 +162,62 @@ describe('UsageScreen 动作', () => {
     expect(screen.getByTestId('pi-usage-export-json')).toBeDisabled();
   });
 });
+
+describe('UsageScreen 边界态', () => {
+  it('加载中显示统计中，不出现空数据文案，导出禁用', () => {
+    renderWith({ usage: null, usageLoading: true });
+    expect(screen.getByText('统计中…')).toBeInTheDocument();
+    expect(screen.queryByText('暂无用量数据。')).toBeNull();
+    expect(screen.getByTestId('pi-usage-export-csv')).toBeDisabled();
+  });
+
+  it('既无数据也无错误时给出「暂无用量数据。」', () => {
+    renderWith({ usage: null, usageError: null, usageLoading: false });
+    expect(screen.getByText('暂无用量数据。')).toBeInTheDocument();
+    expect(screen.queryByTestId('pi-usage-bars')).toBeNull();
+  });
+
+  it('区间无模型记录、按日超过 31 天、无跳过条目时：提示替代表格、不显示逐日标签、脚注不出现跳过说明', () => {
+    const emptyRow = {
+      input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: 0, messages: 0, cacheHitRate: null,
+    };
+    const byDay = Array.from({ length: 40 }, (_, i) => ({
+      ...emptyRow,
+      date: `2026-11-${String(i + 1).padStart(2, '0')}`,
+    }));
+    renderWith({
+      usageDays: 90,
+      usage: {
+        ...summary,
+        days: 90,
+        today: { ...emptyRow, date: '2027-01-01' },
+        range: { ...emptyRow, cost: 0 },
+        byDay,
+        byModel: [],
+        scan: { files: 4, skipped: 0 },
+      },
+    });
+    expect(screen.getByTestId('pi-usage-range-90').className).toContain('active');
+    expect(screen.getByTestId('pi-usage-range-7').className).not.toContain('active');
+    expect(screen.getByText('这段时间没有 assistant 用量记录。')).toBeInTheDocument();
+    expect(screen.queryByTestId('pi-usage-models')).toBeNull();
+    expect(screen.getByTestId('pi-usage-bars').querySelectorAll('.usage-bar-label')).toHaveLength(0);
+    expect(screen.getAllByText('—').length).toBeGreaterThan(0);
+    expect(screen.queryByText(/条缺时间戳已跳过/)).toBeNull();
+    expect(screen.getByText(/扫描 4 个文件/)).toBeInTheDocument();
+  });
+
+  it('按日不超过 31 天时只给每 5 天与最后一天打标签', () => {
+    const dates = Array.from({ length: 12 }, (_, i) => `2026-12-${String(i + 1).padStart(2, '0')}`);
+    renderWith({
+      usage: {
+        ...summary,
+        byDay: dates.map((date) => ({
+          date, input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: 0, messages: 1, cacheHitRate: 0,
+        })),
+      },
+    });
+    const labels = Array.from(screen.getByTestId('pi-usage-bars').querySelectorAll('.usage-bar-label')).map((el) => el.textContent);
+    expect(labels).toEqual(['12-01', '12-06', '12-11', '12-12']);
+  });
+});
