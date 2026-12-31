@@ -4,6 +4,7 @@ import { Composer } from './components/Composer';
 import { ConnectScreen } from './components/ConnectScreen';
 import { FilesScreen } from './components/FilesScreen';
 import { SessionDrawer } from './components/SessionDrawer';
+import { TasksScreen } from './components/TasksScreen';
 import { TrashScreen } from './components/TrashScreen';
 import { UsageScreen } from './components/UsageScreen';
 import { appModel } from './state/model';
@@ -71,6 +72,18 @@ export function App(): ReactElement {
         >
           📊
         </button>
+        {state.ack?.capabilities?.backgroundTasks ? (
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label="后台任务"
+            title="后台任务（B5 扩展：长耗时命令在 PiCore 侧后台运行）"
+            data-testid="pi-tasks"
+            onClick={() => appModel.openTasks()}
+          >
+            ▶
+          </button>
+        ) : null}
         <button
           type="button"
           className="icon-btn"
@@ -125,6 +138,7 @@ export function App(): ReactElement {
       <FilesScreen />
       <UsageScreen />
       <TrashScreen />
+      <TasksScreen />
 
       {state.toast ? (
         <button type="button" className={`toast ${state.toast.kind}`} onClick={() => appModel.dismissToast()}>
