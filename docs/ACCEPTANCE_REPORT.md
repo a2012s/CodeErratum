@@ -276,8 +276,14 @@ istanbul 式硬阈值在这个仓里只会被顺手调低——它是「一个�
 | macOS | `swift build`、`swift test` | 构建通过；Executed 101 tests, 0 failures |
 | Web | `npx vitest run` | 373 passed（23 文件） |
 | **真实 pi** | `PIMAC_REAL_PI_BIN=/opt/homebrew/bin/pi pytest tests/test_real_pi.py` | 3 passed / 1 skipped（pi 1.10.0，123s） |
-| 验收探针 | `scripts/acceptance-probe.py --projects 5` | 冷启动中位数 101.0 ms；5 项目并发全部启动 575.9 ms，单进程约 16 MB，合计 79.4 MB |
+| 验收探针 | `scripts/acceptance-probe.py --projects 3` / `--projects 5` | 冷启动中位数 74.9–130.8 ms；3 项目并发全部启动 175.8–434.9 ms，合计 RSS 47.4–48.0 MB；5 项目并发 575.9 ms，合计 79.4 MB |
 | 门禁 | `bash scripts/check-all.sh` | 全部通过 |
+| **发版门禁（端到端）** | `bash scripts/gate-release.sh` | 首次完整跑通，退出 0，结论「可以打 v0.4.4」；打包后工作树仍干净、版本仍 0.4.4 |
+
+两点关于这些数字的说明：
+
+- **探针数值有跨次波动，不要当固定指标引用。** 同一台机器同一版本，3 项目冷启动中位数可以从 74.9 ms 变到 130.8 ms，并发启动总耗时从 175.8 ms 变到 434.9 ms，取决于当时负载。用途是「同一时刻的横向比较与异常发现」，不是 SLO 基准；RSS 只含 PiMac 包装层，不含模型推理。
+- **`gate-release.sh` 要求工作树干净**（它要能证明「打出来的包对应某一棵树」）。工作树有未提交改动时会直接退出 2，这是设计行为，不是故障。真 pi 一段约 2 分钟且要模型凭据；缺 `pi` 时它会把结果标成 SKIP 并置 `rc=1`，不会假装通过。
 
 ---
 
