@@ -50,6 +50,11 @@ struct PiMacMain: App {
                     openWindow(id: PiMacWindowID.trash)
                 }
                 .keyboardShortcut("t", modifiers: [.command, .shift])
+
+                Button("用量汇总…") {
+                    openWindow(id: PiMacWindowID.usage)
+                }
+                .keyboardShortcut("u", modifiers: [.command, .shift])
             }
 
             CommandGroup(after: .appSettings) {
@@ -66,5 +71,12 @@ struct PiMacMain: App {
                 .environmentObject(model)
         }
         .defaultSize(width: 720, height: 600)
+
+        // 用量汇总：独立窗口（跨项目，读取会话文件账本；支持 CSV / JSON 导出）。
+        Window("用量汇总", id: PiMacWindowID.usage) {
+            UsageWindowView()
+                .environmentObject(model)
+        }
+        .defaultSize(width: 760, height: 640)
     }
 }

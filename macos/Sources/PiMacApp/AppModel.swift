@@ -661,6 +661,24 @@ public final class AppModel: ObservableObject {
         toast = "已移除 worktree"
     }
 
+    // MARK: - 分支切换与提交历史
+
+    public func refreshGitHistory() async {
+        await workspace.refreshGitHistory()
+    }
+
+    /// 切换分支（`create=true` 新建并切换）；工作区有未提交改动时服务端拒绝并弹原因。
+    public func checkoutBranch(_ branch: String, create: Bool = false) async {
+        let name = branch.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else {
+            toast = "分支名不能为空。"
+            return
+        }
+        let ok = await workspace.checkoutBranch(name, create: create)
+        guard ok, reportChangesError() else { return }
+        toast = create ? "已新建并切换到 \(name)" : "已切换到 \(name)"
+    }
+
     public func searchSessions(keyword: String) async {
         await workspace.searchSessions(keyword: keyword)
     }
@@ -1268,6 +1286,17 @@ public final class AppModel: ObservableObject {
     // 这里不提供「跳过预览直接清」的入口，避免误触把回收站清空。
 
     /// 打开窗口时拉快照；失败原因由 store 记录，界面直接读 `trashState`。
+    // MARK: - 用量汇总（独立窗口）
+
+    public func refreshUsage(days: Int? = nil) async {
+        await workspace.refreshUsage(days: days)
+    }
+
+    /// 导出用量：成功返回 (数据, 文件名)；失败把原因写进 `workspace.usageExportError`。
+    public func exportUsage(format: String) async -> (data: Data, filename: String)? {
+        await workspace.exportUsage(format: format)
+    }
+
     public func refreshTrash() async {
         await workspace.refreshTrash()
     }

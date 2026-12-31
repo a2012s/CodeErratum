@@ -11,6 +11,8 @@ struct ChangesView: View {
     @State private var restoreTarget: CheckpointRecord?
     /// 待确认删除的检查点（删 ref 不可撤销，必须二次确认）。
     @State private var deleteCheckpointTarget: CheckpointRecord?
+    @State private var showNewBranchSheet = false
+    @State private var newBranchName = ""
 
     var body: some View {
         HSplitView {
@@ -30,16 +32,19 @@ struct ChangesView: View {
                         Task {
                             await model.workspace.refreshChanges()
                             await model.refreshCheckpoints()
+                            await model.refreshGitHistory()
                             selectedPath = nil
                         }
                     } label: {
                         Image(systemName: "arrow.clockwise")
                     }
                     .buttonStyle(.borderless)
-                    .help("刷新 git 变更与检查点")
+                    .help("刷新 git 变更、分支、历史与检查点")
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
+
+                branchBar
 
                 HStack(spacing: 8) {
                     Button {
@@ -71,6 +76,8 @@ struct ChangesView: View {
                 content
                 Divider()
                 checkpointSection
+                Divider()
+                historySection
             }
             .frame(minWidth: 280, idealWidth: 330, maxWidth: 430)
 
@@ -82,6 +89,7 @@ struct ChangesView: View {
                 await model.workspace.refreshChanges()
             }
             await model.refreshCheckpoints()
+            await model.refreshGitHistory()
         }
         .sheet(isPresented: $showCommitSheet) {
             VStack(alignment: .leading, spacing: 12) {
@@ -107,6 +115,27 @@ struct ChangesView: View {
             }
             .padding(18)
             .frame(minWidth: 420)
+        }
+        .sheet(isPresented: $showNewBranchSheet) {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("新建分支")
+                    .font(.headline)
+                Text("从当前 HEAD 新建并立即切换；工作区有未提交改动会被拒绝。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                TextField("分支名（如 feature/xxx）", text: $newBranchName)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit { createBranchFromSheet() }
+                HStack {
+                    Spacer()
+                    Button("取消") { showNewBranchSheet = false }
+                    Button("新建并切换") { createBranchFromSheet() }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(newBranchName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+            .padding(18)
+            .frame(minWidth: 380)
         }
         .alert(
             "还原文件？",
@@ -230,6 +259,124 @@ struct ChangesView: View {
                 .onChange(of: selectedPath) { _, newValue in
                     Task { await model.workspace.loadDiff(path: newValue) }
                 }
+            }
+        }
+    }
+
+    // MARK: - 分支与历史
+
+    private var branchBar: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "arrow.triangle.branch")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            if let branches = model.workspace.branches {
+                Menu {
+                    ForEach(branches.branches ?? []) { branch in
+                        Button {
+                            guard !branch.current else { return }
+                            Task { await model.checkoutBranch(branch.name) }
+                        } label: {
+                            Text(branch.current ? "✓ \(branch.name)" : branch.name)
+                        }
+                    }
+                } label: {
+                    Text(branches.displayCurrent)
+                        .font(.system(.caption, design: .monospaced))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                .menuStyle(.borderlessButton)
+                .disabled(
+                    model.workspace.isChangesActionBusy
+                        || model.serverMode == "readonly"
+                        || (branches.branches ?? []).count <= 1
+                )
+                .help("切换本地分支（工作区有未提交改动时会被拒绝）")
+                Text(branches.headShort)
+                    .font(.system(.caption2, design: .monospaced))
+                    .foregroundStyle(.secondary)
+            } else {
+                Text("不是 git 仓库")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button {
+                newBranchName = ""
+                showNewBranchSheet = true
+            } label: {
+                Label("新建分支", systemImage: "plus")
+                    .font(.caption)
+            }
+            .controlSize(.mini)
+            .disabled(model.workspace.isChangesActionBusy || model.serverMode == "readonly")
+            .help("从当前 HEAD 新建并切换分支")
+        }
+        .padding(.horizontal, 12)
+        .padding(.bottom, 8)
+    }
+
+    private func createBranchFromSheet() {
+        let name = newBranchName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        showNewBranchSheet = false
+        Task { await model.checkoutBranch(name, create: true) }
+    }
+
+    private var historySection: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 6) {
+                Image(systemName: "list.bullet.rectangle")
+                Text("提交历史")
+                    .font(.caption.weight(.semibold))
+                Spacer()
+                Button {
+                    Task { await model.refreshGitHistory() }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.caption)
+                }
+                .buttonStyle(.borderless)
+                .help("刷新分支与提交历史")
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+
+            if let message = model.workspace.gitHistoryState.errorText {
+                Text(message)
+                    .font(.caption2)
+                    .foregroundStyle(.red)
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 6)
+            } else if model.workspace.gitLog.isEmpty {
+                Text(model.workspace.gitHistoryState.isLoading ? "读取提交历史…" : "还没有提交。")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 8)
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(model.workspace.gitLog.prefix(12)) { commit in
+                            HStack(spacing: 6) {
+                                Text(commit.shortSha)
+                                    .font(.system(.caption2, design: .monospaced))
+                                    .foregroundStyle(.secondary)
+                                Text(commit.subject)
+                                    .font(.caption2)
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                                Spacer()
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 2)
+                            .help("\(commit.author) · \(commit.date)")
+                        }
+                    }
+                    .padding(.bottom, 6)
+                }
+                .frame(maxHeight: 130)
             }
         }
     }

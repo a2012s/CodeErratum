@@ -36,12 +36,22 @@ public final class WorkspaceStore: ObservableObject {
     @Published public private(set) var checkpoints: [CheckpointRecord] = []
     /// 并行工作树（git worktree）。
     @Published public private(set) var worktrees: [WorktreeInfo] = []
+    /// 当前分支与本地分支列表（`GET /api/git/branches`）。
+    @Published public private(set) var branches: GitBranchesPayload?
+    /// 当前 HEAD 的提交历史（`GET /api/git/log`）。
+    @Published public private(set) var gitLog: [GitCommitEntry] = []
+    /// 用量汇总：全局会话账本，不随项目切换；`usageDays` 为当前统计窗口。
+    @Published public private(set) var usageDays: Int = 30
+    @Published public private(set) var usageSummary: UsageSummary?
+    @Published public private(set) var usageExportError: String?
 
     @Published public private(set) var projectsState: LoadState = .idle
     @Published public private(set) var sessionsState: LoadState = .idle
     @Published public private(set) var changesState: LoadState = .idle
     @Published public private(set) var filesState: LoadState = .idle
     @Published public private(set) var checkpointsState: LoadState = .idle
+    @Published public private(set) var gitHistoryState: LoadState = .idle
+    @Published public private(set) var usageState: LoadState = .idle
 
     /// 变更操作（暂存 / 提交 / 还原 / 检查点 / worktree）进行中的标签与最近错误。
     @Published public private(set) var changesActionInFlight: String?
@@ -63,6 +73,9 @@ public final class WorkspaceStore: ObservableObject {
             changes = []
             checkpoints = []
             worktrees = []
+            branches = nil
+            gitLog = []
+            gitHistoryState = .idle
             currentPath = ""
             restoreConflict = nil
             lastRestoreUntrackedCount = 0
@@ -433,6 +446,88 @@ public final class WorkspaceStore: ObservableObject {
         await refreshProjects()
         await refreshWorktrees()
         return true
+    }
+
+    // MARK: - 分支切换与提交历史
+
+    /// 刷新分支列表。非 git 仓库时按「没有分支」处理（不弹错，改动页签照常可用）。
+    public func refreshBranches() async {
+        guard let project = selectedProject else { return }
+        do {
+            let client = try requireClient()
+            branches = try await client.branches(projectId: project.projectId)
+        } catch {
+            branches = nil
+        }
+    }
+
+    public func refreshGitLog(limit: Int = 20) async {
+        guard let project = selectedProject else { return }
+        gitHistoryState = .loading
+        do {
+            let client = try requireClient()
+            let payload = try await client.gitLog(projectId: project.projectId, limit: limit)
+            gitLog = payload.commits ?? []
+            gitHistoryState = .loaded
+        } catch {
+            gitLog = []
+            gitHistoryState = .failed(Self.describe(error))
+        }
+    }
+
+    /// 进入历史页签时一次拉齐：分支列表 + 提交历史。
+    public func refreshGitHistory() async {
+        await refreshBranches()
+        await refreshGitLog()
+    }
+
+    /// 切换本地分支（`create=true` 新建并切换）。
+    ///
+    /// 工作区有未提交改动（含未跟踪文件）时服务端回 409 `GIT_WORKTREE_DIRTY` 并拒绝：
+    /// 这里把错误原样落到 `lastChangesError`，调用方按失败提示，不能当成功。
+    @discardableResult
+    public func checkoutBranch(_ branch: String, create: Bool = false) async -> Bool {
+        guard let project = selectedProject else { return false }
+        let name = branch.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else {
+            lastChangesError = "分支名不能为空。"
+            return false
+        }
+        let payload: GitBranchesPayload? = await runChangesAction(create ? "新建分支" : "切换分支") { client in
+            try await client.checkout(projectId: project.projectId, branch: name, create: create)
+        }
+        guard let payload else { return false }
+        branches = payload
+        selectedDiff = nil
+        await refreshChanges()
+        await refreshGitLog()
+        return true
+    }
+
+    // MARK: - 用量汇总（全局会话账本）
+
+    public func refreshUsage(days: Int? = nil) async {
+        if let days { usageDays = days }
+        usageState = .loading
+        do {
+            let client = try requireClient()
+            usageSummary = try await client.usageSummary(days: usageDays)
+            usageState = .loaded
+        } catch {
+            usageState = .failed(Self.describe(error))
+        }
+    }
+
+    /// 导出用量（csv / json）。失败时把原因落到 `usageExportError`，不清掉当前面板数据。
+    public func exportUsage(format: String) async -> (data: Data, filename: String)? {
+        usageExportError = nil
+        do {
+            let client = try requireClient()
+            return try await client.usageExport(days: usageDays, format: format)
+        } catch {
+            usageExportError = Self.describe(error)
+            return nil
+        }
     }
 
     // MARK: - Files（只读浏览）

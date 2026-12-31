@@ -64,6 +64,24 @@ public struct PiCoreHTTPClient: Sendable {
         }
     }
 
+    /// 发请求并返回原始数据（导出 CSV / 文件下载用），错误仍按 `BridgeFailure` 抛。
+    private func sendRaw(request: URLRequest) async throws -> (data: Data, response: HTTPURLResponse) {
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else {
+            throw BridgeFailure(code: "HTTP_NO_RESPONSE", message: "PiCore 未返回 HTTP 响应。")
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            if let error = try? JSONDecoder().decode(HTTPErrorEnvelope.self, from: data) {
+                throw BridgeFailure(body: error.error)
+            }
+            throw BridgeFailure(
+                code: "HTTP_\(http.statusCode)",
+                message: "请求失败：HTTP \(http.statusCode) \(request.url?.path ?? "")"
+            )
+        }
+        return (data, http)
+    }
+
     // MARK: - 健康 / 状态
 
     public func health() async throws -> HealthSnapshot {
@@ -386,6 +404,42 @@ public struct PiCoreHTTPClient: Sendable {
         )
     }
 
+    // MARK: - 分支切换与提交历史
+
+    public func branches(projectId: String) async throws -> GitBranchesPayload {
+        try await send(
+            GitBranchesPayload.self,
+            request: request(path: "api/git/branches", query: [URLQueryItem(name: "projectId", value: projectId)])
+        )
+    }
+
+    public func gitLog(projectId: String, limit: Int = 20) async throws -> GitLogPayload {
+        try await send(
+            GitLogPayload.self,
+            request: request(
+                path: "api/git/log",
+                query: [
+                    URLQueryItem(name: "projectId", value: projectId),
+                    URLQueryItem(name: "limit", value: String(limit)),
+                ]
+            )
+        )
+    }
+
+    /// 切换本地分支（`create=true` 新建并切换）；工作区脏时服务端回 409 `GIT_WORKTREE_DIRTY`。
+    public func checkout(projectId: String, branch: String, create: Bool = false) async throws -> GitBranchesPayload {
+        struct Body: Encodable {
+            let projectId: String
+            let branch: String
+            let create: Bool
+        }
+        let body = try JSONEncoder().encode(Body(projectId: projectId, branch: branch, create: create))
+        return try await send(
+            GitBranchesPayload.self,
+            request: request(path: "api/git/checkout", method: "POST", body: body)
+        )
+    }
+
     // MARK: - 检查点
 
     public func checkpoints(projectId: String) async throws -> [CheckpointRecord] {
@@ -460,6 +514,35 @@ public struct PiCoreHTTPClient: Sendable {
             EmptyPayload.self,
             request: request(path: "api/git/worktrees/remove", method: "POST", body: body)
         )
+    }
+
+    // MARK: - 用量汇总
+
+    public func usageSummary(days: Int = 30) async throws -> UsageSummary {
+        try await send(
+            UsageSummary.self,
+            request: request(path: "api/usage/summary", query: [URLQueryItem(name: "days", value: String(days))])
+        )
+    }
+
+    /// 导出用量（`format` 取 `csv` / `json`），返回文件内容与 `Content-Disposition` 里的文件名。
+    public func usageExport(days: Int = 30, format: String) async throws -> (data: Data, filename: String) {
+        let (data, http) = try await sendRaw(
+            request: request(
+                path: "api/usage/export",
+                query: [
+                    URLQueryItem(name: "days", value: String(days)),
+                    URLQueryItem(name: "format", value: format),
+                ]
+            )
+        )
+        let disposition = http.value(forHTTPHeaderField: "Content-Disposition") ?? ""
+        if let range = disposition.range(of: #"filename="([^"]+)""#, options: .regularExpression) {
+            let token = String(disposition[range])
+            let filename = token.replacingOccurrences(of: "filename=", with: "").trimmingCharacters(in: CharacterSet(charactersIn: "\""))
+            if !filename.isEmpty { return (data, filename) }
+        }
+        return (data, "pimac-usage-\(format)")
     }
 
     // MARK: - 跨会话收件箱

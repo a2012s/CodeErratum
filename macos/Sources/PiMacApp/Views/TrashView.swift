@@ -4,6 +4,7 @@ import SwiftUI
 /// 独立窗口的 scene id。菜单命令与侧栏按钮都从这里取，避免字符串写散。
 enum PiMacWindowID {
     static let trash = "trash"
+    static let usage = "usage"
 }
 
 /// 会话回收站：**只读 + 清理**。

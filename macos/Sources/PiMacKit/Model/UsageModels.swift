@@ -100,3 +100,70 @@ public enum TokenFormat {
         return String(format: "%@/%@（%.1f%%）", short(tokens), short(window), percent)
     }
 }
+
+// MARK: - 用量汇总（GET /api/usage/summary）
+
+/// 一个时间桶的用量合计（今日 / 区间 / 按日共用）。
+public struct UsageTotals: Decodable, Sendable, Equatable {
+    public let date: String?
+    public let input: Int
+    public let output: Int
+    public let cacheRead: Int
+    public let cacheWrite: Int
+    public let totalTokens: Int
+    public let cost: Double
+    public let messages: Int
+    /// cacheRead / (input + cacheRead)；区间内没有输入时为 nil。
+    public let cacheHitRate: Double?
+}
+
+/// 按模型的用量行。
+public struct UsageModelRow: Decodable, Sendable, Equatable, Identifiable {
+    public let provider: String
+    public let model: String
+    public let input: Int
+    public let output: Int
+    public let cacheRead: Int
+    public let cacheWrite: Int
+    public let totalTokens: Int
+    public let cost: Double
+    public let messages: Int
+    public let cacheHitRate: Double?
+
+    public var id: String { "\(provider)/\(model)" }
+}
+
+public struct UsageScanInfo: Decodable, Sendable, Equatable {
+    public let files: Int
+    public let skipped: Int
+}
+
+/// 会话文件账本的聚合快照（口径见 `picore/picore/usage.py`）。
+public struct UsageSummary: Decodable, Sendable, Equatable {
+    public let generatedAt: String
+    public let timezone: String
+    public let days: Int
+    public let startDate: String
+    public let endDate: String
+    public let today: UsageTotals
+    public let range: UsageTotals
+    public let byDay: [UsageTotals]
+    public let byModel: [UsageModelRow]
+    public let scan: UsageScanInfo
+}
+
+/// 用量摘要的展示格式化（与 Web 端 `web/src/lib/usage.ts` 同口径）。
+public enum UsageFormat {
+    public static func tokens(_ value: Int) -> String {
+        TokenFormat.short(value)
+    }
+
+    public static func cost(_ value: Double) -> String {
+        value >= 1 ? String(format: "$%.2f", value) : String(format: "$%.4f", value)
+    }
+
+    public static func percent(_ rate: Double?) -> String {
+        guard let rate, rate.isFinite else { return "—" }
+        return String(format: "%.1f%%", rate * 100)
+    }
+}

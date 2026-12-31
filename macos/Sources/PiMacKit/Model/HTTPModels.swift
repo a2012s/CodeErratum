@@ -589,3 +589,64 @@ public struct InboxRuntime: Decodable, Sendable, Equatable, Identifiable {
 
     public var id: String { projectId }
 }
+
+// MARK: - Git 分支与提交历史
+
+/// 本地分支条目（`GET /api/git/branches`）。
+public struct GitBranchInfo: Decodable, Sendable, Equatable, Identifiable {
+    public let name: String
+    public let current: Bool
+    public let upstream: String?
+    public let head: String?
+
+    public init(name: String, current: Bool, upstream: String? = nil, head: String? = nil) {
+        self.name = name
+        self.current = current
+        self.upstream = upstream
+        self.head = head
+    }
+
+    public var id: String { name }
+}
+
+/// 分支列表 + 当前分支；checkout 响应还带 `previous` / `created`。
+public struct GitBranchesPayload: Decodable, Sendable, Equatable {
+    public let projectId: String?
+    /// 当前分支名；detached HEAD 时为 nil。
+    public let current: String?
+    public let detached: Bool?
+    public let head: String?
+    public let branches: [GitBranchInfo]?
+    public let previous: String?
+    public let created: Bool?
+
+    public var displayCurrent: String { current ?? (detached == true ? "detached HEAD" : "—") }
+    public var headShort: String { String((head ?? "").prefix(7)) }
+}
+
+/// 一条提交历史（`GET /api/git/log`）。
+public struct GitCommitEntry: Decodable, Sendable, Equatable, Identifiable {
+    public let sha: String
+    public let shortSha: String
+    public let author: String
+    public let date: String
+    public let subject: String
+
+    public init(sha: String, shortSha: String, author: String, date: String, subject: String) {
+        self.sha = sha
+        self.shortSha = shortSha
+        self.author = author
+        self.date = date
+        self.subject = subject
+    }
+
+    public var id: String { sha }
+}
+
+public struct GitLogPayload: Decodable, Sendable, Equatable {
+    public let projectId: String?
+    public let current: String?
+    public let detached: Bool?
+    public let head: String?
+    public let commits: [GitCommitEntry]?
+}
