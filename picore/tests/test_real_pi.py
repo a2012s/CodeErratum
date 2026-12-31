@@ -83,8 +83,12 @@ class Recorder:
 @pytest.fixture()
 def pi(tmp_path: Path) -> Any:
     recorder = Recorder()
+    model = os.environ.get("PI_MODEL", "").strip()
+    argv = [REAL_PI, "--mode", "rpc"]
+    if model:
+        argv += ["--model", model]
     proc = PiProcess(
-        [REAL_PI, "--mode", "rpc"],
+        argv,
         cwd=tmp_path,
         env={"PIMAC_PROJECT_PATH": str(tmp_path)},
         ready_timeout=READY_TIMEOUT,

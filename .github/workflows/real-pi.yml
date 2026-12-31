@@ -12,7 +12,10 @@ name: real-pi
 # 需要配置的仓库 secret（Settings → Secrets and variables → Actions）：
 #   PI_PROVIDER_ENV        装 key 的环境变量名，例如 ANTHROPIC_API_KEY / OPENAI_API_KEY
 #   PI_PROVIDER_API_KEY    对应 provider 的 key
-#   PI_MODEL               可选，模型名（如 sonnet:high）；不填则由 pi 自己选默认模型
+#   PI_MODEL               可选，模型名（如 sonnet:high / bailian/qwen3.8-flash）；不填则由 pi 自己选默认模型
+#   PI_MODELS_JSON         可选，自定义 provider 的 models.json 全文（例如百炼 token-plan：
+#                          在 JSON 里把 apiKey 写成 "$BAILIAN_API_KEY" 占位，配合
+#                          PI_PROVIDER_ENV=BAILIAN_API_KEY 由 pi 运行时展开；不填则用 pi 内置 provider）
 #
 # 没配 secret 时本 workflow 会明确 SKIP（step 名称写出来），不会假装成功。
 # 例外：手动触发时把 skip_model_turns 设为 true，只跑不调模型的契约层（握手 / 同步命令），
@@ -82,6 +85,7 @@ jobs:
           PROVIDER_ENV: ${{ secrets.PI_PROVIDER_ENV }}
           PROVIDER_KEY: ${{ secrets.PI_PROVIDER_API_KEY }}
           MODEL: ${{ secrets.PI_MODEL }}
+          MODELS_JSON: ${{ secrets.PI_MODELS_JSON }}
           SKIP_TURNS: ${{ inputs.skip_model_turns }}
         run: |
           # 把 key 装到 provider 期望的环境变量名下（pi 读的是各家自己的变量名，
@@ -89,6 +93,13 @@ jobs:
           NAME="${PROVIDER_ENV:-ANTHROPIC_API_KEY}"
           export "${NAME}=${PROVIDER_KEY}"
           if [ -n "${MODEL}" ]; then export PI_MODEL="${MODEL}"; fi
+          # 自定义 provider（如百炼 token-plan）：把完整 models.json 落盘到干净 runner，
+          # apiKey 用 "$ENV_NAME" 占位，由 pi 从上面的环境变量展开；不配则跳过。
+          if [ -n "${MODELS_JSON}" ]; then
+            mkdir -p "$HOME/.pi/agent"
+            printf '%s' "${MODELS_JSON}" > "$HOME/.pi/agent/models.json"
+            echo "已写入自定义 provider 配置：$HOME/.pi/agent/models.json"
+          fi
 
           REAL_PI="$(command -v pi)"
           echo "pi = ${REAL_PI} ($( pi --version | head -1 ))"

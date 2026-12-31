@@ -28,6 +28,7 @@ from .rpc.supervisor import Supervisor
 from .secrets import SecretStore, collect_from_env
 from .sessions import SessionStore
 from .stream import StreamAggregator
+from .tasks import BackgroundTaskManager
 from .workspace import WorkspaceService, ensure_git_available
 
 logger = logging.getLogger("picore")
@@ -119,6 +120,12 @@ class Engine:
             max_file_bytes=self.settings.max_file_bytes,
             max_diff_lines=self.settings.max_diff_lines,
         )
+        # 后台任务（B5 扩展契约）：PiCore 本地直传命令，不经 shell；不依赖 pi RPC。
+        self.tasks = BackgroundTaskManager(
+            self.workspace,
+            self.audit,
+            publish=self.supervisor.publish,
+        )
         # 每轮 prompt 开始前打一份工作树检查点（workspace 晚于 supervisor 创建，这里补挂）
         self.supervisor.checkpoint_hook = self._checkpoint_for_turn
         # Plan 模式事后校验：说好「只出计划」，轮次结束就对一遍工作树（见 supervisor）。
@@ -183,6 +190,7 @@ class Engine:
             self._ticker = None
         if ticker is not None:
             ticker.join(timeout=2.0)
+        self.tasks.shutdown()
         self.supervisor.shutdown()
         self.audit.record(actor="picore", action="server.stop", argv=["picore"], project=None, result="ok")
 
