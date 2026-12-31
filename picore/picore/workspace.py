@@ -112,10 +112,15 @@ def _run(
     timeout: float = 30.0,
     env: Mapping[str, str] | None = None,
 ) -> subprocess.CompletedProcess[str]:
-    """argv 直传、不经过 shell（B9）。``env`` 只做追加覆盖，继承当前环境。"""
-    merged: dict[str, str] | None = None
-    if env:
-        merged = {**os.environ, **env}
+    """argv 直传、不经过 shell（B9）。``env`` 只做追加覆盖，继承当前环境。
+
+    继承前先剔除所有 ``GIT_*`` 变量：从 git hook（post-commit 会注入
+    ``GIT_DIR`` / ``GIT_INDEX_FILE=.git/index`` 等）或外部 shell 启动时，
+    这些变量会让子进程里的 git 指向调用方仓库而不是 ``project.path``，
+    表现为 worktree/checkpoint 在别的仓库上执行甚至打开索引失败。
+    """
+    base = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    merged: dict[str, str] = {**base, **env} if env else base
     return subprocess.run(
         list(argv),
         cwd=str(cwd),

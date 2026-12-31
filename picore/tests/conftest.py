@@ -132,7 +132,8 @@ def run_git(cwd: Path, *args: str) -> None:
         check=True,
         capture_output=True,
         env={
-            **os.environ,
+            # 从 git hook 里跑时外层会带 GIT_DIR / GIT_INDEX_FILE 等，会把临时仓库的 git 命令指回调用方仓库。
+            **{key: value for key, value in os.environ.items() if not key.startswith("GIT_")},
             "GIT_AUTHOR_NAME": "PiMac Test",
             "GIT_AUTHOR_EMAIL": "test@example.com",
             "GIT_COMMITTER_NAME": "PiMac Test",

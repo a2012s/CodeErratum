@@ -234,3 +234,23 @@ def test_checkout_refused_in_readonly_mode(
     assert response.status_code == 403, response.text
     assert response.json()["error"]["code"] == "READ_ONLY_MODE"
     assert _git(project_path, "symbolic-ref", "--short", "HEAD").strip() == initial
+
+
+def test_git_subprocess_ignores_leaked_hook_env(
+    client: TestClient, auth_headers: dict[str, str], engine: Engine, env: dict[str, Path], monkeypatch
+) -> None:
+    """从 git hook（post-commit）里跑时环境带着 GIT_DIR/GIT_INDEX_FILE 指向调用方仓库，
+    PiCore 对项目目录执行的 git 必须不受其影响（否则 worktree/checkpoint 打错仓库或直接报索引打不开）。"""
+    project_path = env["project"]
+    _init_repo(project_path)
+    project = _register(engine, project_path)
+    # GIT_DIR 指向一个空目录：子进程若继承它，git 会认为项目不是仓库而报错；GIT_INDEX_FILE 复现 post-commit 的相对路径。
+    bogus = project_path.parent / "bogus.git"
+    bogus.mkdir()
+    monkeypatch.setenv("GIT_DIR", str(bogus))
+    monkeypatch.setenv("GIT_INDEX_FILE", ".git/index")
+    branches = client.get(f"/api/git/branches?projectId={project.project_id}", headers=auth_headers)
+    assert branches.status_code == 200, branches.text
+    payload = branches.json()
+    assert payload["current"] in {"main", "master"}
+    assert [b["name"] for b in payload["branches"]] == [payload["current"]]
