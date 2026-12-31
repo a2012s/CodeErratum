@@ -64,12 +64,12 @@ cd web && npx tsc --noEmit && npx vitest run        # 373 个单测 / 23 个文�
 - **测试缺口当前为 0**：`node scripts/check-test-gap.mjs` 报 0 个未覆盖源文件——`WebSocketOpenCenter`（握手闸门三条出路）与 `BridgeEvents`（连接态文案、退避抖动边界）已补直接测试共 17 例；另 7 个纯数据模型/薄封装在 `scripts/test-gap-allow.json` 里写明「谁替它验的」。数量以实跑为准，别把这里当常数；口径见 `docs/AI_QUALITY_RULES.md` §2。
 - **Web 组件覆盖仍不厚**：`web/tests/` 23 个文件 373 个用例，`lib/` 与 `state/` 的纯逻辑已较密，UI 层 8 个文件覆盖首屏、聊天渲染、连接表单、文件/改动/检查点/工作树四页签、会话抽屉与行内 Markdown；但 sheet 内二级交互仍有盲区，且只出覆盖率报告、不设 thresholds 门槛。
 - **Swift 侧只有 `swift test`（118 个用例）+ 架构检查**：没有 semgrep 规则（semgrep 对 Swift 支持差）。视图层行为（含侧栏右键菜单、各类 sheet）靠人工点击验证，没有 UI 自动化。
-- **协议一致性只是单侧报警**：`schema ↔ fixtures` 有硬门禁（`scripts/gen-protocol-fixtures.mjs --check`，CI 与 `check-all.sh` 都跑）；但 `schema ↔ 三端实现` 仍靠 Python 侧 `test_schema.py` / `test_schema_fixtures.py`，没有"三端对同一 fixture 输出逐字段一致"的交叉断言。
+- **协议一致性只是单侧报警**：`schema ↔ fixtures` 有硬门禁（`scripts/gen-protocol-fixtures.mjs --check`，CI 与 `check-all.sh` 都跑）；但 `schema ↔ 三端实现` 仍靠 Python 侧 `test_schema.py` / `test_schema_fixtures.py` 与三端各自的 fixture 契约测试，没有"三端对同一 fixture 输出逐字段一致"的交叉断言。**已评估不做**：文本比对误报率高（157 个必填字段实例里 TS 缺 10、Swift 缺 5，逐条查都是合法省略——`clientKind` 在 `client.ts` 字面量里、`setPlanMode.enabled` 是函数参数），行为级比对要三端各自导出规范化 JSON（Swift 需模型补 `Encodable`、TS 需运行时归一化层），成本远高于收益。理由与数据见 `docs/AI_QUALITY_RULES.md` §4。
 - **pi 真机覆盖有限**：`picore/tests/test_real_pi.py` 默认 skip（需 `PIMAC_REAL_PI_BIN`）。0.3.1 用 pi 0.74 联调过主链路（就绪、`prompt`/`steer`、增量、turn 收尾），其余命令与事件仍只有 `fake_pi` 一条证据链，逐项状态见 `docs/PI_RPC.md` 的 ✅ / ⚠️ 标注。
 - **pi 版本门禁未落地**：`PI_VERSION_UNSUPPORTED` 只有错误码与 schema 枚举，**没有抛出点**；版本不匹配只展示不拦截。
 - **后台任务不可用**：PRD 标 P0 的后台任务扩展契约，既没有 pi 命令构造，也没有事件消费。
 - **打包与分发没闭环**：本机无代码签名身份，只能 ad-hoc 签名，不能正式签名 / 公证 / 出 DMG，「下载即用」未成立。
-- **CI 有跑但不拦人**：`.github/workflows/quality.yml`（arch / semgrep / picore / swift / web 五个 job）在 GitHub 上跑，但没有分支保护与必需检查，直接 push 到 main 不会被拦；本地门禁靠 pre-commit + `bash scripts/check-all.sh`。
+- **CI 有分支保护，但拦的只是 PR 与误操作**：main 已设保护——必需检查 `gates` / `semgrep` / `picore` / `swift` / `web`、禁止强推、禁止删分支；`enforce_admins` 为 false（管理员不受限，直接 push 仍可用）。GitHub 的必需检查只在 **PR 合并**时判定，直接 push 到 main 不会被 checks 拦；要真正「CI 拦人」得再开「Require a pull request before merging」，那会改变日常推流（每次改动走 PR → 等 5 个 check → merge），尚未启用，由维护者决定。本地门禁仍是 pre-commit + `bash scripts/check-all.sh`。
 
 ## 靠人守的部分（写不成检查，但比检查更贵）
 
