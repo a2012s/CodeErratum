@@ -247,3 +247,35 @@ describe('ConnectScreen 配对码模式', () => {
     expect(store.clearPairState).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('App 顶栏后台任务入口（B5 能力门控）', () => {
+  const connected = {
+    connection,
+    status: 'connected' as const,
+    activeProjectId: 'proj-1',
+    projects: [{ projectId: 'proj-1', name: 'PiMac', path: '/tmp/pimac' }],
+  };
+
+  it('hello.ack 未声明 backgroundTasks 时不渲染入口按钮', () => {
+    renderApp({ ...connected, ack: { type: 'hello.ack', protocolVersion: '1.0', serverVersion: '0.4.4', mode: 'full', capabilities: { session: true } } });
+    expect(screen.queryByTestId('pi-tasks')).toBeNull();
+  });
+
+  it('声明 backgroundTasks=true 时渲染入口按钮，点击调用 openTasks', async () => {
+    spy('openTasks');
+    const user = userEvent.setup();
+    renderApp({
+      ...connected,
+      ack: {
+        type: 'hello.ack',
+        protocolVersion: '1.0',
+        serverVersion: '0.4.4',
+        mode: 'full',
+        capabilities: { session: true, backgroundTasks: true },
+      },
+    });
+    expect(screen.getByTestId('pi-tasks')).toBeInTheDocument();
+    await user.click(screen.getByTestId('pi-tasks'));
+    expect(store.openTasks).toHaveBeenCalledTimes(1);
+  });
+});

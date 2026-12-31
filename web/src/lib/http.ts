@@ -9,9 +9,11 @@ import { httpUrl, type Connection } from './connection';
 import type { ProjectInfo, SessionSummary, TranscriptEntry } from '../protocol';
 import type { UsageSummary } from './usage';
 import type { TrashCollectResult, TrashPayload } from './trash';
+import type { TaskInfo } from './tasks';
 
 export type { UsageDayRow, UsageModelRow, UsageSummary, UsageTotals } from './usage';
 export type { TrashCollectResult, TrashEntry, TrashLimits, TrashPayload, TrashStats } from './trash';
+export type { TaskInfo, TaskStatus } from './tasks';
 
 export class ApiError extends Error {
   readonly code: string;
@@ -570,5 +572,27 @@ export async function fetchTrashCollect(
   return requestJson<TrashCollectResult>(connection, '/api/sessions-trash/collect', {
     method: 'POST',
     body,
+  });
+}
+
+// ---- 后台任务（B5 扩展契约：PiCore 本地执行，argv 直传）-------------------
+
+export async function fetchTasks(connection: Connection, projectId?: string): Promise<TaskInfo[]> {
+  const payload = await requestJson<{ items?: TaskInfo[] }>(connection, '/api/tasks', {
+    params: projectId ? { projectId } : undefined,
+  });
+  return payload.items ?? [];
+}
+
+export async function startTask(
+  connection: Connection,
+  input: { projectId: string; title?: string; argv: string[] },
+): Promise<TaskInfo> {
+  return requestJson<TaskInfo>(connection, '/api/tasks', { method: 'POST', body: input });
+}
+
+export async function cancelTask(connection: Connection, taskId: string): Promise<TaskInfo> {
+  return requestJson<TaskInfo>(connection, `/api/tasks/${encodeURIComponent(taskId)}/cancel`, {
+    method: 'POST',
   });
 }

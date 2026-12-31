@@ -116,7 +116,7 @@
 
 | 项 | 事实 | 影响 |
 |---|---|---|
-| 后台任务（PRD 标 P0 的扩展契约） | 无对应 RPC 命令构造与事件消费 | 该能力当前不可用，详见 `docs/REVIEW_FIXES.md` |
+| 后台任务（PRD 标 P0 的扩展契约） | 无对应 pi RPC 命令（真实 pi 1.x 不提供） | 改由 PiCore 本地扩展契约实现：`/api/tasks` + `event:task.updated`，不依赖 pi RPC；见 `docs/PROTOCOL.md` §1.3 与 `docs/REVIEW_FIXES.md` B5 |
 
 ---
 

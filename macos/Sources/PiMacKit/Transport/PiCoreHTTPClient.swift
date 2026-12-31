@@ -545,6 +545,39 @@ public struct PiCoreHTTPClient: Sendable {
         return (data, "pimac-usage-\(format)")
     }
 
+    // MARK: - 后台任务（B5 扩展契约）
+
+    public func tasks(projectId: String? = nil) async throws -> [BackgroundTaskInfo] {
+        var query: [URLQueryItem] = []
+        if let projectId, !projectId.isEmpty {
+            query.append(URLQueryItem(name: "projectId", value: projectId))
+        }
+        let payload = try await send(TaskListPayload.self, request: request(path: "api/tasks", query: query))
+        return payload.items ?? []
+    }
+
+    public func startTask(projectId: String, title: String?, argv: [String]) async throws -> BackgroundTaskInfo {
+        struct Body: Encodable {
+            let projectId: String
+            let title: String?
+            let argv: [String]
+        }
+        let trimmed = title?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let body = try JSONEncoder().encode(Body(projectId: projectId, title: trimmed?.isEmpty == true ? nil : trimmed, argv: argv))
+        return try await send(
+            BackgroundTaskInfo.self,
+            request: request(path: "api/tasks", method: "POST", body: body)
+        )
+    }
+
+    public func cancelTask(taskId: String) async throws -> BackgroundTaskInfo {
+        let encoded = taskId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? taskId
+        return try await send(
+            BackgroundTaskInfo.self,
+            request: request(path: "api/tasks/\(encoded)/cancel", method: "POST")
+        )
+    }
+
     // MARK: - 跨会话收件箱
 
     public func inbox() async throws -> InboxPayload {

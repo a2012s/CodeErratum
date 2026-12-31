@@ -149,6 +149,14 @@ class FsRevealBody(BaseModel):
     open: bool = False
 
 
+class TaskStartBody(BaseModel):
+    """启动后台任务：``argv`` 直传不经 shell（空数组/超长由 BackgroundTaskManager 判 400）。"""
+
+    projectId: str = Field(min_length=1)
+    title: str | None = Field(default=None, max_length=120)
+    argv: list[str]
+
+
 class CheckpointRestoreBody(BaseModel):
     projectId: str
     checkpointId: str = Field(min_length=1, max_length=64)
@@ -625,6 +633,30 @@ def create_http_router(engine) -> APIRouter:
             create=body.create,
             actor=context.device_kind or "mac",
         )
+
+    # ---- 后台任务（B5 扩展契约，PiCore 本地执行）------------------------
+    @router.get("/tasks")
+    def tasks_list(projectId: str | None = None, context: AuthContext = Depends(auth)) -> dict[str, Any]:
+        return engine.tasks.list(projectId)
+
+    @router.post("/tasks")
+    def tasks_start(body: TaskStartBody, context: AuthContext = Depends(auth)) -> dict[str, Any]:
+        require_writable(context)
+        return engine.tasks.start(
+            body.projectId,
+            body.argv,
+            title=body.title,
+            actor=context.device_kind or "mac",
+        )
+
+    @router.get("/tasks/{task_id}")
+    def tasks_get(task_id: str, context: AuthContext = Depends(auth)) -> dict[str, Any]:
+        return engine.tasks.get(task_id)
+
+    @router.post("/tasks/{task_id}/cancel")
+    def tasks_cancel(task_id: str, context: AuthContext = Depends(auth)) -> dict[str, Any]:
+        require_writable(context)
+        return engine.tasks.cancel(task_id, actor=context.device_kind or "mac")
 
     # ---- 用量汇总（会话文件账本，只读）----------------------------------
     @router.get("/usage/summary")

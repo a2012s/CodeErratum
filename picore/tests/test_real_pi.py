@@ -83,10 +83,24 @@ class Recorder:
 @pytest.fixture()
 def pi(tmp_path: Path) -> Any:
     recorder = Recorder()
+    model = os.environ.get("PI_MODEL", "").strip()
+    argv = [REAL_PI, "--mode", "rpc"]
+    if model:
+        argv += ["--model", model]
+    # P0-1 的环境白名单会过滤掉父进程里的 provider key；真实 pi 测试必须把它
+    # 作为显式注入项传进去，否则 pi 读不到凭据（表现为 No models available）。
+    child_env = {"PIMAC_PROJECT_PATH": str(tmp_path)}
+    provider_env = os.environ.get("PI_PROVIDER_ENV") or os.environ.get("PROVIDER_ENV") or ""
+    provider_key = os.environ.get("PI_PROVIDER_API_KEY") or os.environ.get("PROVIDER_KEY") or ""
+    if provider_key:
+        child_env[(provider_env or "ANTHROPIC_API_KEY").strip()] = provider_key
+    for name in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "BAILIAN_API_KEY"):
+        if name in os.environ and name not in child_env:
+            child_env[name] = os.environ[name]
     proc = PiProcess(
-        [REAL_PI, "--mode", "rpc"],
+        argv,
         cwd=tmp_path,
-        env={"PIMAC_PROJECT_PATH": str(tmp_path)},
+        env=child_env,
         ready_timeout=READY_TIMEOUT,
         on_message=recorder.append,
     )

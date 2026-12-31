@@ -474,6 +474,10 @@
             },
             "git": {
               "type": "boolean"
+            },
+            "backgroundTasks": {
+              "type": "boolean",
+              "description": "B5 扩展：PiCore 本地后台任务（/api/tasks + event task.updated）；客户端仅在为 true 时显示入口。"
             }
           }
         }
@@ -1635,6 +1639,7 @@
             "checkpoint.deleted",
             "checkpoint.restored",
             "plan.violation",
+            "task.updated",
             "ui.unsupported",
             "unknown"
           ]

@@ -28,6 +28,8 @@ SERVER_CAPABILITIES = {
     "ui": True,
     "fs": True,
     "git": True,
+    # B5 扩展：PiCore 本地后台任务（启动/查询/取消 + task.updated 事件）。
+    "backgroundTasks": True,
 }
 
 PROTOCOL_MAJOR = "1"

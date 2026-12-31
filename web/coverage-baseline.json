@@ -1,10 +1,10 @@
 {
   "generatedAt": "2026-12-31",
   "total": {
-    "statements": 82.64,
-    "branches": 82.45,
-    "functions": 85.42,
-    "lines": 82.64
+    "statements": 83.66,
+    "branches": 82.94,
+    "functions": 86.32,
+    "lines": 83.66
   },
   "focus": {
     "src/components/PermissionCard.tsx": {

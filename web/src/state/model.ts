@@ -13,6 +13,7 @@ import { clearConnection, saveConnection, type Connection } from '../lib/connect
 import { SeqLedger } from '../lib/ledger';
 import {
   ApiError,
+  cancelTask as cancelTaskRequest,
   deleteCheckpoint as deleteCheckpointRequest,
   fetchCheckpoints,
   fetchFilePreview,
@@ -35,6 +36,7 @@ import {
   fetchSessions,
   fetchTrash,
   fetchTrashCollect,
+  fetchTasks,
   fetchTranscript,
   fetchUsageExport,
   fetchUsageSummary,
@@ -45,6 +47,7 @@ import {
   pairNew,
   pairStatus,
   restartRuntime,
+  startTask as startTaskRequest,
   restoreCheckpoint,
   type CheckpointInfo,
   type FsEntry,
@@ -56,6 +59,7 @@ import {
   type PairNewPayload,
   type TrashCollectResult,
   type TrashEntry,
+  type TaskInfo,
   type TrashStats,
   type UsageSummary,
   type WorktreeInfo,
@@ -223,6 +227,12 @@ export interface AppState {
   searchKeyword: string;
   /** 跨会话收件箱：待审批权限 + 崩溃 runtime（手机端也能看到并重启） */
   inbox: InboxPayload | null;
+  /** 后台任务面板（B5 扩展契约；仅 hello.ack.capabilities.backgroundTasks=true 时显示入口） */
+  tasksOpen: boolean;
+  tasks: TaskInfo[];
+  tasksLoading: boolean;
+  tasksError: string | null;
+  tasksInFlight: boolean;
 }
 
 const initialState: AppState = {
@@ -291,6 +301,11 @@ const initialState: AppState = {
   changesAction: null,
   searchKeyword: '',
   inbox: null,
+  tasksOpen: false,
+  tasks: [],
+  tasksLoading: false,
+  tasksError: null,
+  tasksInFlight: false,
 };
 
 const STREAM_KINDS: StreamKind[] = ['text', 'thinking', 'tool'];
@@ -867,6 +882,12 @@ export class AppModel {
           : `计划模式本轮改动了 ${count} 个文件。回退可用上一轮检查点。`,
       );
       void this.loadChanges();
+      return;
+    }
+    if (frame.event === 'task.updated') {
+      // 后台任务状态变化（启动 / 取消 / 结束）：面板开着就重拉列表，避免显示过期的「运行中」。
+      if (!this.state.tasksOpen) return;
+      void this.loadTasks();
       return;
     }
     if (frame.event === 'ui.unsupported') {
@@ -2034,6 +2055,99 @@ export class AppModel {
       const message = describeError(error);
       this.patch({ trashInFlight: false, trashError: message });
       this.toast('error', `清理失败：${message}`);
+      return false;
+    }
+  }
+
+  // ---- 后台任务（B5 扩展契约）------------------------------------------
+
+  /** 服务端是否声明后台任务能力；未声明时入口不显示（B5「仅在探测到扩展时出现」）。 */
+  hasBackgroundTasks(): boolean {
+    return Boolean(this.state.ack?.capabilities?.backgroundTasks);
+  }
+
+  openTasks(): void {
+    if (!this.hasBackgroundTasks()) {
+      this.toast('error', '服务端未声明后台任务能力，入口不可用。');
+      return;
+    }
+    this.patch({ tasksOpen: true, tasksError: null });
+    void this.loadTasks();
+  }
+
+  closeTasks(): void {
+    this.patch({ tasksOpen: false });
+  }
+
+  async loadTasks(): Promise<void> {
+    const connection = this.state.connection;
+    if (!connection) return;
+    this.patch({ tasksLoading: true, tasksError: null });
+    try {
+      const tasks = await fetchTasks(connection);
+      this.patch({ tasks, tasksLoading: false });
+    } catch (error) {
+      this.patch({ tasksLoading: false, tasksError: describeError(error) });
+    }
+  }
+
+  async startBackgroundTask(title: string, argv: string[]): Promise<boolean> {
+    const connection = this.state.connection;
+    if (!connection) return false;
+    if (this.state.readonly) {
+      this.toast('error', '只读模式下不能启动后台任务。');
+      return false;
+    }
+    if (!this.hasBackgroundTasks()) {
+      this.toast('error', '服务端未声明后台任务能力。');
+      return false;
+    }
+    const projectId = this.state.activeProjectId || this.state.projects[0]?.projectId || '';
+    if (!projectId) {
+      this.toast('error', '先打开一个项目再启动后台任务。');
+      return false;
+    }
+    if (argv.length === 0) {
+      this.toast('error', '命令不能为空。');
+      return false;
+    }
+    this.patch({ tasksInFlight: true, tasksError: null });
+    try {
+      const task = await startTaskRequest(connection, {
+        projectId,
+        title: title.trim() || undefined,
+        argv,
+      });
+      this.patch({ tasksInFlight: false });
+      this.toast('info', `已启动后台任务：${task.title}`);
+      await this.loadTasks();
+      return true;
+    } catch (error) {
+      const message = describeError(error);
+      this.patch({ tasksInFlight: false, tasksError: message });
+      this.toast('error', `启动失败：${message}`);
+      return false;
+    }
+  }
+
+  async cancelBackgroundTask(taskId: string): Promise<boolean> {
+    const connection = this.state.connection;
+    if (!connection) return false;
+    if (this.state.readonly) {
+      this.toast('error', '只读模式下不能取消后台任务。');
+      return false;
+    }
+    this.patch({ tasksInFlight: true, tasksError: null });
+    try {
+      await cancelTaskRequest(connection, taskId);
+      this.patch({ tasksInFlight: false });
+      this.toast('info', '已请求取消后台任务');
+      await this.loadTasks();
+      return true;
+    } catch (error) {
+      const message = describeError(error);
+      this.patch({ tasksInFlight: false, tasksError: message });
+      this.toast('error', `取消失败：${message}`);
       return false;
     }
   }

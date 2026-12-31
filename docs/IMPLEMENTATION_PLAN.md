@@ -90,7 +90,7 @@ v0.1 交付判定：`picore` 单测通过；`swift build` 通过且 App 能连�
 | B2 | Bridge 协议无字段级定义 | `protocol/bridge.schema.json` 定义全部消息族与四种 `ui.request` payload（`select` 含 `options[]` 与 `defaultIndex`，`confirm` 含 `default`，`input` 含 `placeholder/secret`，`editor` 含 `initialText/language`），双端由此校验。 |
 | B3 | pi 启动参数未规范 | 固定：`pi --mode rpc`（cwd = 项目路径）；进程组 `start_new_session=True`；就绪判定 = 收到首条合法 JSON 行或 `agent_ready`，超时 20s 记 `PI_SPAWN_FAILED`；退出码与 stderr 前 20 行入日志；kill 走 `os.killpg`。 |
 | B4 | 7 处 FR 依赖未验证 RPC | `docs/PI_RPC.md` 标明"已验证 / 未验证 / 不可用"；未验证项在功能上做**运行期探测 + 降级**（如 `capabilities` 不含即隐藏入口），不得硬依赖。 |
-| B5 | 后台任务 P0 但契约未定 | v0.1 标为"扩展可用时启用"，事件契约未定时不置 P0；UI 入口仅在探测到扩展时出现。 |
+| B5 | 后台任务 P0 但契约未定 | 已按扩展契约落地在 PiCore 侧：`/api/tasks` + `event:task.updated`，由 `hello.ack.capabilities.backgroundTasks` 门控 UI 入口；不依赖 pi RPC，生命周期随 PiCore 进程。 |
 | B6 | KaTeX 与无 WebView 冲突 | v0.1 数学公式降级为等宽纯文本（`$...$` 原样显示），在 README 标注；接入 Swift 渲染器前不承诺 KaTeX 覆盖。 |
 | B7 | 平台层空白 | launchd：优先 `SMAppService`（SMAppService.agent），`KeepAlive` 改为 `{SuccessfulExit=false}` 以避免无法退出；沙箱：v0.1 不开 App Sandbox（需访问项目与 pi），在 README 说明理由；TCC：首次访问受保护目录时引导授权。 |
 | B8 | API Key 矛盾 | 只存 Keychain 引用；PiCore 通过**受限环境变量注入 + 子进程环境**传递，不落日志、不进 state.json；界面只显示 `已配置 / 未配置`。 |
