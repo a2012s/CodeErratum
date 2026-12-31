@@ -244,17 +244,27 @@ def test_should_falsify_gate():
 
 
 def test_should_falsify_scope_gate():
-    """Default high_risk: only P0/P1 or security/memory categories; off disables."""
+    """Default high_risk: P0/P1, or P2 security/memory categories; P3 is off."""
     low_risk_unique = _finding("小问题", severity="P3", category=DefectCategory.DEAD_CODE)
     low_risk_unique.agreement = "unique"
     assert should_falsify(low_risk_unique) is False
     # Old broad gate is still available explicitly.
     assert should_falsify(low_risk_unique, scope="all") is True
-    # Low severity does not save a security/memory-safety category.
-    assert should_falsify(
+    # P3 is skipped in high_risk even when tagged security/memory-safety.
+    assert not should_falsify(
         _finding("空指针解引用", severity="P3", category=DefectCategory.NULL_DEREF)
     )
-    assert should_falsify(_finding("SQL 注入", severity="P3", category=DefectCategory.INJECTION))
+    assert not should_falsify(
+        _finding("SQL 注入", severity="P3", category=DefectCategory.INJECTION)
+    )
+    assert not should_falsify(
+        _finding("内存泄漏", severity="P3", category=DefectCategory.RESOURCE_LEAK)
+    )
+    # P2 only pays when the category is high-risk.
+    assert should_falsify(_finding("SQL 注入", severity="P2", category=DefectCategory.INJECTION))
+    assert not should_falsify(
+        _finding("命名问题", severity="P2", category=DefectCategory.DEAD_CODE)
+    )
     high = _finding("P1 问题", severity="P1")
     assert should_falsify(high, scope="high_risk") is True
     assert should_falsify(high, scope="off") is False

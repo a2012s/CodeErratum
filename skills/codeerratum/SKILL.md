@@ -148,8 +148,9 @@ codeerratum review --repo <abs-path> --diff HEAD~1 --out erratumReview.md
 ```
 
 Default to `quick` (one model). Use `dual` only for high-risk directories or
-before a release: it runs two models and a falsifier limited by default to P0/P1
-or security/memory-safety findings (`--falsify-scope off|high_risk|all`).
+before a release: it runs two models and a falsifier limited by default to P0/P1,
+or P2 security/memory-safety findings — P3 is never falsified in that scope
+(`--falsify-scope off|high_risk|all`).
 Static diagnostics on changed lines are synthesised into blocking work items
 even when no model mentioned them. Docs, tests and formatting-only hunks are
 skipped by default.

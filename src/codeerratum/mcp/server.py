@@ -131,7 +131,8 @@ TOOLS: list[dict] = [
                     "default": "high_risk",
                     "description": (
                         "Falsification round: off = never; high_risk = only P0/P1 or "
-                        "security/memory-safety findings; all = every unique finding."
+                        "P2 security/memory-safety findings (P3 is never falsified); "
+                        "all = every unique finding."
                     ),
                 },
                 "include_non_code": {

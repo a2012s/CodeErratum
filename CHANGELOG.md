@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [0.8.5] — 2026-12-31
+
+- **证伪范围再收窄**：`high_risk` 下 P3 一律按 `off` 处理——即使分类是安全/内存类
+  （空指针、越界、注入、资源泄漏等）也不再付费证伪；`high_risk` 现在只覆盖
+  P0/P1，以及 P2 且属于安全/内存类分类的发现。P2 的非高危分类同样跳过。
+  `--falsify-scope all` 保持旧口径（每个 unique 发现），`ALL` 分支顺序未变。
+- 同步更新中英 README、Agent Skill、CLI 帮助与 MCP schema 描述，以及
+  `should_falsify` 的注释与测试（新增 P3 安全/内存类与 P2 边界断言）。
+- 测试基线 **807 passed**。
+
 ## [0.8.4] — 2026-12-31
 
 AACR 扩样（15 PR / 90 条真值）实测：dual + 全量证伪花 3.04M tokens，证伪独占 54%

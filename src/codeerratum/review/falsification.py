@@ -22,8 +22,9 @@ PROMPT_PATH = Path(__file__).parent.parent / "prompts" / "falsify.md"
 
 # Falsification is a full extra model call per finding; on the AACR batch it
 # consumed 54% of all tokens for +0.7pp precision while costing 8pp recall.
-# ``high_risk`` keeps the round for the claims where a wrong conclusion hurts
-# (P0/P1, security, memory-safety) and skips low-severity unique findings.
+# ``high_risk`` keeps the round for the claims where a wrong conclusion hurts:
+# P0/P1, or P2 security/memory-safety. P3 is treated as off even when tagged
+# with a scary category — a P3 "null deref" is still a nit, not worth a call.
 FALSIFY_SCOPES = ("off", "high_risk", "all")
 DEFAULT_FALSIFY_SCOPE = "high_risk"
 
@@ -102,10 +103,11 @@ class LLMFalsify(BaseModel):
 def should_falsify(finding: Finding, scope: str = DEFAULT_FALSIFY_SCOPE) -> bool:
     """Cost gate — falsify only where a wrong conclusion is expensive.
 
-    ``scope="off"`` disables the round entirely; ``"high_risk"`` (default)
-    falsifies P0/P1 and security/memory-safety categories; ``"all"`` keeps the
-    old broad gate (every unique finding). A reproduced finding never needs a
-    second opinion.
+    ``scope="off"`` disables the round entirely; ``"all"`` keeps the old broad
+    gate (every unique finding). ``"high_risk"`` (default) falsifies P0/P1, or
+    P2 whose category is security/memory-safety; P3 is never falsified in this
+    scope regardless of category. A reproduced finding never needs a second
+    opinion.
     """
     if finding.verification == "reproduced":
         return False
@@ -115,6 +117,8 @@ def should_falsify(finding: Finding, scope: str = DEFAULT_FALSIFY_SCOPE) -> bool
         return True
     if scope == "all":
         return finding.agreement == "unique"
+    if finding.severity == "P3":
+        return False
     return finding.category.value in HIGH_RISK_CATEGORIES
 
 

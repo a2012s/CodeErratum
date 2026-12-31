@@ -159,8 +159,8 @@ def review(
     falsify_scope: str = typer.Option(
         "",
         "--falsify-scope",
-        help="Falsification round: off | high_risk (default: P0/P1 or security/memory "
-        "categories) | all",
+        help="Falsification round: off | high_risk (default: P0/P1, or P2 in "
+        "security/memory categories; P3 never) | all",
     ),
     token_budget: int = typer.Option(
         0,
