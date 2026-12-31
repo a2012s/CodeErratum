@@ -89,7 +89,7 @@ elif [ -z "$REAL_PI" ]; then
   rc=1
 else
   echo
-  echo "== 真实 pi 回归（$REAL_PI，$( "$REAL_PI" --version 2>/dev/null | head -1 )） =="
+  echo "== 真实 pi 回归（${REAL_PI}，$( "$REAL_PI" --version 2>/dev/null | head -1 )） =="
   # PATH 里已有 node 前缀；真 pi 需要模型凭据，跑不起来会 skip 而不是红
   ( cd picore && PIMAC_REAL_PI_BIN="$REAL_PI" \
       .venv/bin/python -m pytest -o addopts="" -q -p no:warnings tests/test_real_pi.py 2>&1 | tail -3 ) || rc=1
