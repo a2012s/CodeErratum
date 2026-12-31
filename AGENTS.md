@@ -27,6 +27,7 @@ node scripts/check-version.mjs            # 版本号派生落点与真源一致
 node scripts/check-arch.mjs --diff        # 只查本次改动 + 未跟踪文件（秒级）
 node scripts/check-baseline-growth.mjs    # 基线只许减少
 node scripts/check-dup.mjs --report-only  # 重复代码（初期只报告）
+node scripts/check-test-gap.mjs            # 测试缺口：哪些源文件在测试里没被直接引用（只报告）
 semgrep --config semgrep/pi-guard.yml --severity ERROR --error --quiet   # 安全规则，只拦 ERROR
 ```
 
@@ -60,6 +61,7 @@ cd web && npx tsc --noEmit && npx vitest run        # 373 个单测 / 23 个文�
 
 ## 已知缺口（不要假装有覆盖）
 
+- **Swift 侧 9 个源文件没有直接单测**：`node scripts/check-test-gap.mjs` 报 9 个（不写死 commit，随时跑随时对）。5 个 `Model/` 下的 Codable 模型由 `ProtocolFixtureTests` 走真实解码路径间接覆盖，4 个 `Support`/`Transport` 薄封装（含带状态机的 `WebSocketOpenCenter`、`BridgeEvents`）尚无断言。清单与处理口径见 `docs/AI_QUALITY_RULES.md` §2。
 - **Web 组件覆盖仍不厚**：`web/tests/` 23 个文件 373 个用例，`lib/` 与 `state/` 的纯逻辑已较密，UI 层 8 个文件覆盖首屏、聊天渲染、连接表单、文件/改动/检查点/工作树四页签、会话抽屉与行内 Markdown；但 sheet 内二级交互仍有盲区，且只出覆盖率报告、不设 thresholds 门槛。
 - **Swift 侧只有 `swift test`（101 个用例）+ 架构检查**：没有 semgrep 规则（semgrep 对 Swift 支持差）。视图层行为（含侧栏右键菜单、各类 sheet）靠人工点击验证，没有 UI 自动化。
 - **协议一致性只是单侧报警**：`schema ↔ fixtures` 有硬门禁（`scripts/gen-protocol-fixtures.mjs --check`，CI 与 `check-all.sh` 都跑）；但 `schema ↔ 三端实现` 仍靠 Python 侧 `test_schema.py` / `test_schema_fixtures.py`，没有"三端对同一 fixture 输出逐字段一致"的交叉断言。
@@ -68,3 +70,12 @@ cd web && npx tsc --noEmit && npx vitest run        # 373 个单测 / 23 个文�
 - **后台任务不可用**：PRD 标 P0 的后台任务扩展契约，既没有 pi 命令构造，也没有事件消费。
 - **打包与分发没闭环**：本机无代码签名身份，只能 ad-hoc 签名，不能正式签名 / 公证 / 出 DMG，「下载即用」未成立。
 - **CI 有跑但不拦人**：`.github/workflows/quality.yml`（arch / semgrep / picore / swift / web 五个 job）在 GitHub 上跑，但没有分支保护与必需检查，直接 push 到 main 不会被拦；本地门禁靠 pre-commit + `bash scripts/check-all.sh`。
+
+## 靠人守的部分（写不成检查，但比检查更贵）
+
+上面 1–11 条全部有脚本兜底。还有三件事没有检查能兜，只能靠流程，接任务前先读 `docs/AI_QUALITY_RULES.md`：
+
+1. **改动前定验收**：目标 / 不做 / 可观测入口 / 断言位置 / 初始态 / 失败长什么样，六项里后三项必须填到具体文件与用例名。填不出来说明还没想清楚，先别写代码。
+2. **新断言必须红过一次**：改坏实现跑红，保留 FAIL 行才算验过；只绿过一次的用例不算证据。
+3. **规则会过期**：模型换代后做消融测试，挡不住的错就删规则，并在 `CHANGELOG.md` 留痕，别只增不减。
+
