@@ -4,6 +4,7 @@ import { Composer } from './components/Composer';
 import { ConnectScreen } from './components/ConnectScreen';
 import { FilesScreen } from './components/FilesScreen';
 import { SessionDrawer } from './components/SessionDrawer';
+import { UsageScreen } from './components/UsageScreen';
 import { appModel } from './state/model';
 import { useModel } from './hooks/useModel';
 
@@ -59,6 +60,16 @@ export function App(): ReactElement {
         <button type="button" className="icon-btn" aria-label="文件" data-testid="pi-files" onClick={() => appModel.openFiles()}>
           ▤
         </button>
+        <button
+          type="button"
+          className="icon-btn"
+          aria-label="用量"
+          title="用量汇总（今日 / 最近 30 天 / 缓存命中率 / 导出）"
+          data-testid="pi-usage"
+          onClick={() => appModel.openUsage()}
+        >
+          📊
+        </button>
         <button type="button" className="icon-btn" aria-label="断开" data-testid="pi-disconnect" onClick={() => appModel.disconnect()}>
           ⏻
         </button>
@@ -101,6 +112,7 @@ export function App(): ReactElement {
 
       <SessionDrawer />
       <FilesScreen />
+      <UsageScreen />
 
       {state.toast ? (
         <button type="button" className={`toast ${state.toast.kind}`} onClick={() => appModel.dismissToast()}>

@@ -11,6 +11,14 @@ function formatStamp(seconds?: number): string {
   return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
+/** ISO 时间（git log 的 %aI）渲染成 ``MM-DD HH:mm``，只做展示。 */
+function formatIso(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  const pad = (part: number): string => String(part).padStart(2, '0');
+  return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
 function parentPath(path: string): string {
   const trimmed = path.replace(/\/+$/, '');
   const index = trimmed.lastIndexOf('/');
@@ -35,6 +43,7 @@ export function FilesScreen(): ReactElement | null {
   const [worktreeBranch, setWorktreeBranch] = useState('');
   const [worktreePath, setWorktreePath] = useState('');
   const [confirmWorktree, setConfirmWorktree] = useState<string | null>(null);
+  const [newBranch, setNewBranch] = useState('');
   if (!state.filesOpen) return null;
 
   const preview = state.filePreview;
@@ -112,6 +121,14 @@ export function FilesScreen(): ReactElement | null {
         >
           工作树 {state.worktrees.length > 0 ? `(${state.worktrees.length})` : ''}
         </button>
+        <button
+          type="button"
+          className={state.filesTab === 'history' ? 'tab active' : 'tab'}
+          data-testid="pi-tab-history"
+          onClick={() => appModel.setFilesTab('history')}
+        >
+          历史
+        </button>
       </div>
 
       {state.filesTab === 'files' ? (
@@ -150,6 +167,20 @@ export function FilesScreen(): ReactElement | null {
         </div>
       ) : state.filesTab === 'diff' ? (
         <div className="overlay-body">
+          {state.branches ? (
+            <div className="branch-bar" data-testid="pi-branch-current">
+              <span className="field-hint">当前分支</span>
+              <span className="mono ellipsis">{state.branches.current ?? '（detached HEAD）'}</span>
+              <button
+                type="button"
+                className="btn ghost small"
+                data-testid="pi-branch-open-history"
+                onClick={() => appModel.setFilesTab('history')}
+              >
+                切换 / 历史
+              </button>
+            </div>
+          ) : null}
           <div className="drawer-actions changes-actions">
             <button type="button" className="btn ghost small" onClick={() => void appModel.loadChanges()}>
               刷新改动
@@ -398,7 +429,7 @@ export function FilesScreen(): ReactElement | null {
             </div>
           ) : null}
         </div>
-      ) : (
+      ) : state.filesTab === 'worktrees' ? (
         <div className="overlay-body">
           <div className="drawer-actions changes-actions">
             <button type="button" className="btn ghost small" onClick={() => void appModel.loadWorktrees()}>
@@ -485,6 +516,110 @@ export function FilesScreen(): ReactElement | null {
             ))}
           </ul>
           <p className="field-hint">每棵工作树会各自登记为独立项目，可并行跑会话；有未提交改动时会拒绝移除。</p>
+        </div>
+      ) : (
+        <div className="overlay-body">
+          <div className="drawer-actions changes-actions">
+            <button
+              type="button"
+              className="btn ghost small"
+              data-testid="pi-history-refresh"
+              onClick={() => {
+                void appModel.loadBranches();
+                void appModel.loadGitLog();
+              }}
+            >
+              刷新分支与历史
+            </button>
+            {state.branchesLoading || state.gitLogLoading ? <span className="field-hint">读取中…</span> : null}
+            {busy ? <span className="field-hint">{state.changesAction}中…</span> : null}
+          </div>
+
+          {state.branchesError ? <p className="form-error">{state.branchesError}</p> : null}
+          {state.branches ? (
+            <>
+              <p className="field-hint" data-testid="pi-branch-head">
+                当前分支：{state.branches.current ?? '（detached HEAD）'} · HEAD {state.branches.head ?? '—'}
+              </p>
+              <ul className="file-list" data-testid="pi-branch-list">
+                {state.branches.branches.map((branch) => (
+                  <li key={branch.name} className="change-row">
+                    <div className="file-row">
+                      <span className={branch.current ? 'stat stat-A' : 'stat stat-M'}>{branch.current ? '当前' : '分支'}</span>
+                      <span className="file-name mono ellipsis">{branch.name}</span>
+                      <span className="file-size mono">{branch.head ?? ''}</span>
+                    </div>
+                    <div className="change-actions">
+                      <button
+                        type="button"
+                        className="btn ghost small"
+                        data-testid={`pi-branch-switch-${branch.name}`}
+                        disabled={branch.current || busy || state.readonly}
+                        onClick={() => void appModel.checkoutBranch(branch.name)}
+                      >
+                        切换
+                      </button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </>
+          ) : null}
+          {state.branches && state.branches.branches.length === 0 && !state.branchesLoading && !state.branchesError ? (
+            <p className="field-hint">还没有任何分支：先在「改动」页签做第一次提交，或直接新建分支。</p>
+          ) : null}
+
+          {!state.readonly ? (
+            <div className="commit-row">
+              <input
+                type="text"
+                data-testid="pi-branch-new-name"
+                placeholder="新分支名（从当前 HEAD 新建并切换）"
+                value={newBranch}
+                onChange={(event) => setNewBranch(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter' && newBranch.trim() && !busy) {
+                    void appModel.checkoutBranch(newBranch, true).then((ok) => {
+                      if (ok) setNewBranch('');
+                    });
+                  }
+                }}
+              />
+              <button
+                type="button"
+                className="btn primary small"
+                data-testid="pi-branch-create"
+                disabled={busy || !newBranch.trim()}
+                onClick={() => {
+                  void appModel.checkoutBranch(newBranch, true).then((ok) => {
+                    if (ok) setNewBranch('');
+                  });
+                }}
+              >
+                新建并切换
+              </button>
+            </div>
+          ) : null}
+          <p className="field-hint">工作区有未提交改动（含未跟踪文件）时会拒绝切换分支，先提交或还原再切。</p>
+
+          <h3 className="usage-section-title">提交历史</h3>
+          {state.gitLogError ? <p className="form-error">{state.gitLogError}</p> : null}
+          {!state.gitLogLoading && !state.gitLogError && state.gitLog.length === 0 ? (
+            <p className="field-hint">还没有提交。</p>
+          ) : null}
+          <ul className="file-list" data-testid="pi-commit-log">
+            {state.gitLog.map((commit) => (
+              <li key={commit.sha} className="change-row">
+                <div className="file-row">
+                  <span className="stat stat-M">{commit.shortSha}</span>
+                  <span className="file-name ellipsis">{commit.subject}</span>
+                  <span className="file-size">
+                    {commit.author} · {formatIso(commit.date)}
+                  </span>
+                </div>
+              </li>
+            ))}
+          </ul>
         </div>
       )}
 

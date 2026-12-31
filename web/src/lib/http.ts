@@ -7,6 +7,9 @@
 
 import { httpUrl, type Connection } from './connection';
 import type { ProjectInfo, SessionSummary, TranscriptEntry } from '../protocol';
+import type { UsageSummary } from './usage';
+
+export type { UsageDayRow, UsageModelRow, UsageSummary, UsageTotals } from './usage';
 
 export class ApiError extends Error {
   readonly code: string;
@@ -467,4 +470,86 @@ export interface PairStatusPayload {
 export async function pairStatus(baseUrl: string, pairingId: string): Promise<PairStatusPayload> {
   const connection: Connection = { baseUrl, token: '', deviceName: '' };
   return requestJson<PairStatusPayload>(connection, `/api/pair/status/${encodeURIComponent(pairingId)}`);
+}
+
+// ---- git 分支切换与提交历史 ---------------------------------------------
+
+export interface GitBranchInfo {
+  name: string;
+  current: boolean;
+  upstream: string | null;
+  head: string | null;
+}
+
+export interface GitBranchesPayload {
+  projectId: string;
+  /** 当前分支名；detached HEAD 时为 null */
+  current: string | null;
+  detached: boolean;
+  head: string | null;
+  branches: GitBranchInfo[];
+  /** checkout 响应附带：切换前的分支与是否新建 */
+  previous?: string | null;
+  created?: boolean;
+}
+
+export async function fetchGitBranches(connection: Connection, projectId: string): Promise<GitBranchesPayload> {
+  return requestJson<GitBranchesPayload>(connection, '/api/git/branches', { params: { projectId } });
+}
+
+export interface GitCommitEntry {
+  sha: string;
+  shortSha: string;
+  author: string;
+  date: string;
+  subject: string;
+}
+
+export interface GitLogPayload {
+  projectId: string;
+  current: string | null;
+  detached: boolean;
+  head: string | null;
+  commits: GitCommitEntry[];
+}
+
+export async function fetchGitLog(connection: Connection, projectId: string, limit = 20): Promise<GitLogPayload> {
+  return requestJson<GitLogPayload>(connection, '/api/git/log', { params: { projectId, limit } });
+}
+
+export async function fetchGitCheckout(
+  connection: Connection,
+  projectId: string,
+  branch: string,
+  create = false,
+): Promise<GitBranchesPayload> {
+  return requestJson<GitBranchesPayload>(connection, '/api/git/checkout', {
+    method: 'POST',
+    body: { projectId, branch, create },
+  });
+}
+
+// ---- 用量汇总（只读，数据源是会话文件账本）------------------------------
+
+export async function fetchUsageSummary(connection: Connection, days = 30): Promise<UsageSummary> {
+  return requestJson<UsageSummary>(connection, '/api/usage/summary', { params: { days } });
+}
+
+/** 拉导出文件并包成可点击下载的 blob（带 Authorization，不把 token 拼进 URL）。 */
+export async function fetchUsageExport(
+  connection: Connection,
+  format: 'csv' | 'json',
+  days = 30,
+): Promise<{ url: string; filename: string }> {
+  const response = await fetch(
+    httpUrl(connection.baseUrl, '/api/usage/export', { format, days }),
+    { headers: authHeaders(connection), cache: 'no-store', credentials: 'omit' },
+  );
+  if (!response.ok) throw await readError(response);
+  const disposition = response.headers.get('Content-Disposition') ?? '';
+  const match = /filename="([^"]+)"/.exec(disposition);
+  return {
+    url: URL.createObjectURL(await response.blob()),
+    filename: match?.[1] ?? `pimac-usage.${format}`,
+  };
 }

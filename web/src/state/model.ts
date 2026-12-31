@@ -17,9 +17,12 @@ import {
   fetchCheckpoints,
   fetchFilePreview,
   fetchFiles,
+  fetchGitBranches,
   fetchGitChanges,
+  fetchGitCheckout,
   fetchGitCommit,
   fetchGitDiff,
+  fetchGitLog,
   fetchGitRevert,
   fetchGitStage,
   fetchInbox,
@@ -31,6 +34,8 @@ import {
   fetchSessionRename,
   fetchSessions,
   fetchTranscript,
+  fetchUsageExport,
+  fetchUsageSummary,
   fetchWorktreeAdd,
   fetchWorktreeRemove,
   fetchWorktrees,
@@ -41,10 +46,13 @@ import {
   restoreCheckpoint,
   type CheckpointInfo,
   type FsEntry,
+  type GitBranchesPayload,
   type GitChange,
+  type GitCommitEntry,
   type GitDiff,
   type InboxPayload,
   type PairNewPayload,
+  type UsageSummary,
   type WorktreeInfo,
 } from '../lib/http';
 import type {
@@ -113,8 +121,8 @@ export interface PairRuntimeState {
   newCode?: PairNewPayload;
 }
 
-/** 文件抽屉的页签：改动 / 检查点 / 并行工作树。 */
-export type FilesTab = 'files' | 'diff' | 'checkpoints' | 'worktrees';
+/** 文件抽屉的页签：改动 / 检查点 / 并行工作树 / 历史（分支切换 + 提交历史）。 */
+export type FilesTab = 'files' | 'diff' | 'checkpoints' | 'worktrees' | 'history';
 
 export interface AppState {
   connection: Connection | null;
@@ -163,6 +171,20 @@ export interface AppState {
   worktrees: WorktreeInfo[];
   worktreesLoading: boolean;
   worktreesError: string | null;
+  /** 当前分支与本地分支列表（/api/git/branches） */
+  branches: GitBranchesPayload | null;
+  branchesLoading: boolean;
+  branchesError: string | null;
+  /** 提交历史（/api/git/log） */
+  gitLog: GitCommitEntry[];
+  gitLogLoading: boolean;
+  gitLogError: string | null;
+  /** 用量汇总面板（今日 / 最近 N 天 / 缓存命中率 / 导出） */
+  usageOpen: boolean;
+  usageDays: number;
+  usage: UsageSummary | null;
+  usageLoading: boolean;
+  usageError: string | null;
   pair: PairRuntimeState;
   /** 运行态快照（模型 / 思考等级 / Plan 模式） */
   sessionState: SessionStateFrame | null;
@@ -220,6 +242,17 @@ const initialState: AppState = {
   worktrees: [],
   worktreesLoading: false,
   worktreesError: null,
+  branches: null,
+  branchesLoading: false,
+  branchesError: null,
+  gitLog: [],
+  gitLogLoading: false,
+  gitLogError: null,
+  usageOpen: false,
+  usageDays: 30,
+  usage: null,
+  usageLoading: false,
+  usageError: null,
   pair: { phase: 'idle', message: '' },
   sessionState: null,
   availableModels: [],
@@ -1296,6 +1329,7 @@ export class AppModel {
     this.patch({ filesOpen: true, filesTab: 'files', filePreview: null });
     void this.loadFiles('');
     void this.loadChanges();
+    void this.loadBranches();
   }
 
   closeFiles(): void {
@@ -1307,6 +1341,10 @@ export class AppModel {
     if (tab === 'diff' && this.state.changes.length === 0) void this.loadChanges();
     if (tab === 'checkpoints') void this.loadCheckpoints();
     if (tab === 'worktrees') void this.loadWorktrees();
+    if (tab === 'history') {
+      void this.loadBranches();
+      void this.loadGitLog();
+    }
   }
 
   async loadFiles(path: string): Promise<void> {
@@ -1733,6 +1771,153 @@ export class AppModel {
       this.pairTimer = null;
     }
     this.patch({ pair: { phase: 'idle', message: '' } });
+  }
+
+
+  // ---- 分支切换与提交历史 ----------------------------------------------
+
+  async loadBranches(): Promise<void> {
+    const connection = this.state.connection;
+    const projectId = this.state.activeProjectId;
+    if (!connection || !projectId) return;
+    this.patch({ branchesLoading: true, branchesError: null });
+    try {
+      const branches = await fetchGitBranches(connection, projectId);
+      this.patch({ branches, branchesLoading: false });
+    } catch (error) {
+      this.patch({ branchesLoading: false });
+      if (error instanceof ApiError && error.code === 'GIT_NOT_REPO') {
+        this.patch({ branches: null, branchesError: '该项目不是 git 仓库，分支与历史不可用。' });
+      } else {
+        this.patch({ branchesError: describeError(error) });
+      }
+    }
+  }
+
+  async loadGitLog(): Promise<void> {
+    const connection = this.state.connection;
+    const projectId = this.state.activeProjectId;
+    if (!connection || !projectId) return;
+    this.patch({ gitLogLoading: true, gitLogError: null });
+    try {
+      const payload = await fetchGitLog(connection, projectId);
+      this.patch({
+        gitLog: payload.commits,
+        gitLogLoading: false,
+        branches: this.state.branches
+          ? {
+              ...this.state.branches,
+              current: payload.current,
+              detached: payload.detached,
+              head: payload.head,
+            }
+          : this.state.branches,
+      });
+    } catch (error) {
+      this.patch({ gitLogLoading: false });
+      if (error instanceof ApiError && error.code === 'GIT_NOT_REPO') {
+        this.patch({ gitLog: [], gitLogError: '该项目不是 git 仓库，分支与历史不可用。' });
+      } else {
+        this.patch({ gitLogError: describeError(error) });
+      }
+    }
+  }
+
+  /**
+   * 切换分支（``create=true`` 新建并切换）。
+   *
+   * 工作区有未提交改动时服务端回 409 ``GIT_WORKTREE_DIRTY``：这不是失败重试，
+   * 而是必须先让用户提交/还原，所以单独给一句能指导下一步的提示，不重试。
+   */
+  async checkoutBranch(branch: string, create = false): Promise<boolean> {
+    const connection = this.state.connection;
+    const projectId = this.state.activeProjectId;
+    const name = branch.trim();
+    if (!connection || !projectId) return false;
+    if (!name) {
+      this.toast('error', '分支名不能为空。');
+      return false;
+    }
+    if (this.state.readonly) {
+      this.toast('error', '只读模式下不能切换分支。');
+      return false;
+    }
+    let refused = false;
+    const ok = await this.runChangesAction(create ? '新建分支' : '切换分支', async () => {
+      try {
+        const payload = await fetchGitCheckout(connection, projectId, name, create);
+        this.patch({ branches: payload, branchesError: null, diff: null, diffPath: '' });
+      } catch (error) {
+        if (error instanceof ApiError && error.code === 'GIT_WORKTREE_DIRTY') {
+          refused = true;
+          const count = Number((error.details as { count?: number } | undefined)?.count ?? 0);
+          this.patch({ branchesError: '工作区有未提交改动，已拒绝切换分支；请先提交或还原。' });
+          this.toast(
+            'error',
+            count > 0
+              ? `工作区有 ${count} 处未提交改动，先提交或还原再切换分支。`
+              : '工作区有未提交改动，先提交或还原再切换分支。',
+          );
+          return;
+        }
+        throw error;
+      }
+      await Promise.all([this.loadChanges(), this.loadGitLog()]);
+    });
+    const switched = ok && !refused;
+    if (switched) this.toast('info', create ? `已新建并切换到 ${name}` : `已切换到 ${name}`);
+    return switched;
+  }
+
+  // ---- 用量汇总面板 ----------------------------------------------------
+
+  openUsage(): void {
+    this.patch({ usageOpen: true });
+    void this.loadUsage();
+  }
+
+  closeUsage(): void {
+    this.patch({ usageOpen: false });
+  }
+
+  setUsageDays(days: number): void {
+    this.patch({ usageDays: days });
+    void this.loadUsage();
+  }
+
+  async loadUsage(): Promise<void> {
+    const connection = this.state.connection;
+    if (!connection) return;
+    this.patch({ usageLoading: true, usageError: null });
+    try {
+      const usage = await fetchUsageSummary(connection, this.state.usageDays);
+      this.patch({ usage, usageLoading: false });
+    } catch (error) {
+      this.patch({ usageLoading: false, usageError: describeError(error) });
+    }
+  }
+
+  /** 导出用量（CSV / JSON）：带 Authorization 拉 blob，再用临时 <a> 触发下载。 */
+  async exportUsage(format: 'csv' | 'json'): Promise<boolean> {
+    const connection = this.state.connection;
+    if (!connection) return false;
+    try {
+      const { url, filename } = await fetchUsageExport(connection, format, this.state.usageDays);
+      if (typeof document !== 'undefined') {
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = filename;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+      }
+      if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') URL.revokeObjectURL(url);
+      this.toast('info', `已导出 ${filename}`);
+      return true;
+    } catch (error) {
+      this.toast('error', `导出失败：${describeError(error)}`);
+      return false;
+    }
   }
 
   openSessions(open: boolean): void {

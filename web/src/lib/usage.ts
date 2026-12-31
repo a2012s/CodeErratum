@@ -8,6 +8,42 @@
 
 import type { TokenUsage, UsageSessionFrame } from '../protocol';
 
+/** 用量汇总：服务端 /api/usage/summary 的结构（口径见 picore/picore/usage.py）。 */
+export interface UsageTotals {
+  date?: string;
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+  totalTokens: number;
+  cost: number;
+  messages: number;
+  /** cacheRead / (input + cacheRead)；分母为 0 时为 null */
+  cacheHitRate: number | null;
+}
+
+export interface UsageDayRow extends UsageTotals {
+  date: string;
+}
+
+export interface UsageModelRow extends UsageTotals {
+  provider: string;
+  model: string;
+}
+
+export interface UsageSummary {
+  generatedAt: string;
+  timezone: string;
+  days: number;
+  startDate: string;
+  endDate: string;
+  today: UsageTotals;
+  range: UsageTotals;
+  byDay: UsageDayRow[];
+  byModel: UsageModelRow[];
+  scan: { files: number; skipped: number };
+}
+
 export function formatTokens(value?: number | null): string {
   if (value === undefined || value === null || Number.isNaN(value)) return '';
   if (value < 1000) return String(Math.round(value));
@@ -67,4 +103,16 @@ export function sessionUsageTitle(usage?: UsageSessionFrame | null): string {
     if (totals.cost !== undefined) parts.push(`累计成本 $${totals.cost.toFixed(4)}`);
   }
   return parts.join(' · ');
+}
+
+/** 成本展示：小额保留 4 位，大额 2 位；未知返回空串。 */
+export function formatCost(value?: number | null): string {
+  if (value === undefined || value === null || !Number.isFinite(value)) return '';
+  return value >= 1 ? `$${value.toFixed(2)}` : `$${value.toFixed(4)}`;
+}
+
+/** 缓存命中率（0~1）→ 百分比文案；null / 非数返回 `—`（表示区间内没有输入）。 */
+export function formatPercent(rate?: number | null): string {
+  if (rate === undefined || rate === null || !Number.isFinite(rate)) return '—';
+  return `${(rate * 100).toFixed(1)}%`;
 }

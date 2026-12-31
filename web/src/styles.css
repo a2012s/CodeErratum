@@ -1287,6 +1287,100 @@ pre.block.dim {
   background: var(--panel);
 }
 
+
+/* ---------- 用量面板 / 分支与历史 ---------- */
+
+.usage-cards {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.card.usage-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 0;
+}
+
+.usage-label {
+  font-size: 12px;
+  color: var(--dim);
+}
+
+.usage-big {
+  font-size: 24px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.usage-sub {
+  font-size: 12px;
+  color: var(--dim);
+  word-break: break-word;
+}
+
+.usage-section-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--dim);
+  margin: 14px 0 6px;
+}
+
+.usage-bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 96px;
+  padding: 8px 4px 0;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.usage-bar-col {
+  flex: 1 1 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+  height: 100%;
+  min-width: 0;
+}
+
+.usage-bar {
+  width: 100%;
+  background: var(--accent);
+  border-radius: 2px 2px 0 0;
+  min-height: 2px;
+}
+
+.usage-bar-col.empty .usage-bar {
+  background: var(--line);
+}
+
+.usage-bar-label {
+  font-size: 9px;
+  color: var(--dim);
+  white-space: nowrap;
+}
+
+.branch-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  margin-bottom: 8px;
+}
+
+.branch-bar .ellipsis {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
 /* ---------- 提示条 ---------- */
 
 .toast {
