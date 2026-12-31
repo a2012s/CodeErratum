@@ -31,7 +31,8 @@
 | 权限卡片 | `GET /api/permissions`、`POST /api/permissions/{id}/answer`、`/close` + `ui.request` / `ui.resolved` 推送 | 同一 `permissionId` 重复到达只复用既有卡片，不重复投递 |
 | 模型密钥与 provider | `PUT /api/secrets`、`GET /api/secrets`、`DELETE /api/secrets/{name}`、`POST /api/secrets/probe`、`GET /api/providers` | 22 家 provider 的注册表（`providers.py` 的 `PROVIDERS`，含 1 家自定义 provider：阿里云百炼 Token Plan）；密钥型只回尾 4 位掩码，配置型回明文；`probe` 对单个键发一次只读请求验真伪（`probes.py`），不落盘、不计费。详见 §5.1 |
 | 文件浏览 | `GET /api/fs/list`、`/fs/file`、`/fs/excluded` | 单文件上限 2MB（`max_file_bytes`），越界路径拒绝 |
-| Git | `GET /api/git/changes`、`/git/diff`、`/git/worktrees`、`POST /api/git/worktrees/remove` | diff 行数上限 3000（`max_diff_lines`），git 子命令白名单 |
+| Git | `GET /api/git/changes`、`/git/diff`、`/git/worktrees`、`/git/branches`、`/git/log`、`POST /api/git/worktrees/remove`、`POST /api/git/checkout` | diff 行数上限 3000（`max_diff_lines`），git 子命令白名单；`checkout` 支持切换或新建分支，工作区有未提交改动（含未跟踪）时返回 409 `GIT_WORKTREE_DIRTY` 拒绝切换 |
+| 用量汇总 | `GET /api/usage/summary`、`GET /api/usage/export` | 只读聚合会话 jsonl 的 assistant `usage`（不另建存储，`usage.py`）：今日 / 最近 N 天（1–365 天，默认 30）合计、按模型 / 按日拆分、缓存命中率 `cacheRead / (input + cacheRead)`；`export` 输出 CSV / JSON 附件 |
 | 命令风险识别 | `GET /api/translate/rules`、`POST /api/translate` | 41 条规则表（`picore/picore/translate/commands.json`），输出风险等级与理由，**不执行命令** |
 | 审计 | `GET /api/audit` | 每条敏感动作写 `logs/audit.log`（JSONL）：时间、argv、发起端、结果 |
 
@@ -99,13 +100,13 @@
 四条真实验收命令，均在仓库根目录下执行：
 
 ```bash
-# 1) Python 核心（379 个用例：375 通过 + 4 跳过；跳过的 4 个是需要真 pi 的 test_real_pi）
+# 1) Python 核心（444 个用例：440 通过 + 4 跳过；跳过的 4 个是需要真 pi 的 test_real_pi）
 cd picore && .venv/bin/python -m pytest -p no:cacheprovider
 
-# 2) macOS 客户端（101 个用例）
+# 2) macOS 客户端（125 个用例）
 cd macos && swift test
 
-# 3) Web 单测（23 个测试文件、373 个用例）
+# 3) Web 单测（26 个测试文件、403 个用例）
 cd web && npm test
 
 # 4) Web 端到端冒烟（需 Chrome；PATH 前置 Homebrew 以规避系统 node 的 hardened runtime）
@@ -119,7 +120,7 @@ cd web && PATH=/opt/homebrew/bin:$PATH node scripts/e2e-smoke.mjs
 - 验收探针：`picore/.venv/bin/python scripts/acceptance-probe.py --md 2>/dev/null` 输出一份量化报告（环境快照、冷启动握手耗时、N 项目并发 RSS、端口冲突时的报错质量），把 `docs/HUMAN-ACCEPTANCE.md` 里能自动化的那几项变成可重复测量；它用 `fake_pi` 起子进程，所以 RSS 代表 PiMac 包装层开销，不含模型推理。
 - 打包 `PiMac.app`：`bash deploy/make_app_bundle.sh`（组装 + `plutil -lint` + ad-hoc 签名，末尾打印绝对路径），细节见 §5.3。
 - Web 冒烟可单跑场景：`node scripts/e2e-smoke.mjs --only pair` / `--only reconnect` / `--only readonly` / `--only rw`；工作目录默认 `${TMPDIR}/pimac-web-e2e`，产物默认 `${WORK}/artifacts`。
-- 最近一次实测（2026-12-31）：pytest `432 passed, 4 skipped`；`swift test` `Executed 101 tests, 0 failures`；`vitest run` `373 passed (23 files)`；真机 pi 回归 `3 passed, 1 skipped`（pi 1.10.0）；`node scripts/check-arch.mjs --diff`、`check-baseline-growth.mjs`、`check-doc-refs.mjs`、`check-version.mjs`、`gen-protocol-fixtures.mjs --check`、`check-event-coverage.mjs` 全绿。
+- 最近一次实测（2027-01-01）：pytest `440 passed, 4 skipped`；`swift test` `Executed 125 tests, 0 failures`；`vitest run` `403 passed (26 files)`；真机 pi 回归 `3 passed, 1 skipped`（pi 1.10.0）；`node scripts/check-arch.mjs --diff`、`check-baseline-growth.mjs`、`check-doc-refs.mjs`、`check-version.mjs`、`gen-protocol-fixtures.mjs --check`、`check-event-coverage.mjs` 全绿。
 
 ---
 

@@ -65,6 +65,10 @@ Token 校验顺序（`picore/picore/api/auth.py` `_resolve`）：
 | GET | `/git/changes`、`/git/diff`、`/git/worktrees` | token | `http.py` / `294` / `303` |
 | POST | `/git/worktrees`、`/git/worktrees/remove` | token | 新建工作树会同时登记为新项目 + 独立 pi 进程（`http.py`） |
 | POST | `/git/stage`、`/git/commit`、`/git/revert` | token | 暂存 / 提交 / 还原单文件（`http.py`） |
+| GET | `/git/branches`、`/git/log` | token | 当前分支 / HEAD、分支列表与最近提交历史（`limit` 默认 20，上限 100）（`http.py`） |
+| POST | `/git/checkout` | token | 切换或新建分支（body：`projectId`、`branch`、`create`）；工作区脏（含未跟踪）返回 409 `GIT_WORKTREE_DIRTY`（`details` 含 `branch` / `count` / `paths`），非法 / 不存在 / 重复新建返回 `BAD_REQUEST`；只读模式拒绝（`http.py`） |
+| GET | `/usage/summary` | token | 聚合会话 jsonl 的 assistant 用量：`days`（1–365，默认 30）内 `today` / `range` / `byDay` / `byModel` 与 `scan` 信息（`usage.py`） |
+| GET | `/usage/export` | token | 同上导出的附件（`format=csv\|json`，`Content-Disposition` 文件名 `pimac-usage-<endDate>.<fmt>`）（`http.py`） |
 | GET | `/checkpoints`、POST `/checkpoints/restore`、DELETE `/checkpoints/{checkpoint_id}` | token | 轮次检查点列表 / 回退 / 删除（`http.py`） |
 | GET | `/inbox` | token | 跨会话待处理汇总（待确认 / 崩溃 / 运行中）（`http.py`） |
 | GET | `/permissions` | token | `http.py` |

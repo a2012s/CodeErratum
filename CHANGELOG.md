@@ -8,6 +8,12 @@
 
 ### 新增
 
+- **第四批 · 用量汇总页 / Git 分支切换与提交历史（三端）**
+  - **用量汇总**：新增 `picore/picore/usage.py` 只读聚合会话 jsonl 的 assistant `usage`（按本地时区归日，缓存命中率 `cacheRead / (input + cacheRead)`，分母 0 记 `null`，缺时间戳计入 `skipped`），不另建存储；新增 `GET /api/usage/summary?days=`（1–365，默认 30）与 `GET /api/usage/export?days=&format=csv|json`（附件名 `pimac-usage-<endDate>.<fmt>`）；Web 顶栏新增用量按钮与全屏面板（7/30/90 天切换、今日/区间合计/缓存命中率三卡、按模型、按日柱图、导出 CSV/JSON），macOS 新增「用量汇总」窗口（⌘⇧U，导出走 `NSSavePanel`）。
+  - **Git 分支与历史**：`workspace.py` 新增 `git_branches` / `git_log` / `git_checkout`（`check-ref-format --branch` 校验并拒绝 `-` 开头，`git switch [-c]`，工作区有未提交改动含未跟踪时返回 409 `GIT_WORKTREE_DIRTY` 且当前分支不变，成功后记审计 `git.checkout`）；新增 `GET /api/git/branches`、`GET /api/git/log`、`POST /api/git/checkout`；Web 改动页签顶部显示当前分支，新增「历史」页签（分支列表、切换、新建并切换、提交历史）；macOS `ChangesView` 增加分支菜单、新建分支弹层与提交历史区。
+  - **修复**：`workspace.py` 的 git 子进程统一剔除继承来的 `GIT_*` 环境变量（从 git hook 启动时 `GIT_DIR` / `GIT_INDEX_FILE` 会把子进程里的 git 指回调用方仓库，导致 worktree / checkpoint 失败）；测试辅助 `run_git` 同步隔离。
+  - **测试与文档**：新增 `picore/tests/test_usage_summary.py`（3 例）、`picore/tests/test_git_branches.py`（5 例）、`web/tests/UsageScreen.test.tsx`（10 例）、`web/tests/FilesScreen.history.test.tsx`（12 例）、`web/tests/model.usage-git.test.ts`（8 例）、`macos/Tests/PiMacKitTests/GitBranchHistoryTests.swift`（7 例）；覆盖率水位抬高到语句 / 行 81.2%、分支 81.35%、函数 84.27%。
+
 - **第一批 · 崩溃自恢复 / 模型与思考选择 / steer / 系统通知 / 变更操作**
   - **崩溃收尾**：pi 子进程在一轮中途退出时，`supervisor._handle_exit` 清空 `turn` 与待确认工具、`rpc.fail_all`、关闭权限卡并广播 `turn.ended{status:"error", reason:"pi-crashed", error.code:"PI_CRASHED"}`，随后再发 `event:pi.exit`；macOS / Web 均结束流式态并给出「重试本轮」（重发最近一次 `prompt`）。
   - **steer 追加**：运行中发送不再被前端拦截，`sendPrompt` 在流式期间走 `steer`（不打断当前轮），空闲时才开新 turn；Web 输入区流式时显示「追加」+「停止」。
