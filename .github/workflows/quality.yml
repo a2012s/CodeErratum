@@ -8,18 +8,37 @@ on: [push, pull_request]
 # 和不确定性都远超收益，冒烟留给本地/发版前手动跑（node web/scripts/e2e-smoke.mjs）。
 # 同理，本文件里不出现任何本机专用路径（/opt/homebrew、/Applications 之类），
 # node 一律交给 actions/setup-node 解析。
+#
+# 真实 pi 的集成测试也不在这里：它要装 npm 全局包、要模型 API key、一轮跑两分钟。
+# 单独放在 real-pi.yml（每周定时 + 手动触发），理由见那个文件的头注释。
+
+# 同一分支上连续 push 时取消上一轮：否则 tag 与分支各触发一次、互相排队，
+# 后到的 run 会因为前一个占着 runner 而干等（arch job 曾在排队 20 分钟后被 cancelled，
+# 表现成"CI 红但代码全绿"，比真失败更难查）。
+concurrency:
+  group: quality-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  arch:
-    # macos-14 镜像已于 2026-11-02 退役（GitHub 官方 changelog），该标签不再有 runner，
-    # job 会一直排队直到被取消（现象：steps=0、runner_name 为空）。改用 macos-15。
-    runs-on: macos-15
+  gates:
+    # 纯文本扫描 + git 命令，没有任何平台依赖（不调 swift / xcode）。
+    # 原先放 macos-15 是为了"顺手"，代价是 mac runner 排队不可控：
+    # 2026-12-22 的 280a188 就因排队 20 分钟被 cancel，四道门禁在最新提交上没跑过。
+    # ubuntu 足够，且排队几乎为 0。
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }   # check-baseline-growth.mjs 要 git show 历史版本
       - uses: actions/setup-node@v4
         with: { node-version: '20' }
       - run: node scripts/check-version.mjs
       - run: node scripts/check-arch.mjs --strict
+      # 三端都靠字符串字面量分派事件，schema 与字面量之间没有类型约束：
+      # 新增事件没人接、或某端把事件名拼错，都会静默失效
+      - name: 协议事件名 ↔ 三端实现
+        run: node scripts/check-event-coverage.mjs --self-test >/dev/null && node scripts/check-event-coverage.mjs
+      - name: 文档引用（符号名 + 规则自检）
+        run: node scripts/check-doc-refs.mjs --self-test
       - run: node scripts/check-baseline-growth.mjs
       - run: node scripts/check-dup.mjs --report-only
 
@@ -39,13 +58,17 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: '3.11' }
       - run: pip install -e ./picore[dev]
-      - run: cd picore && python -m pytest -q
+      # -o addopts="" 覆盖 pyproject 里的 -q：两个 -q 叠成 -qq 会把 "N passed" 吞掉
+      - run: cd picore && python -m pytest -o addopts="" -q
 
   swift:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
-      - run: cd macos && swift build && swift test
+      # 构建与测试分两步：`swift test | grep` 的退出码取的是 grep 的，
+      # 用例失败时输出里仍有 "Executed ... with N failures"，grep 会成功 → 失败被当通过
+      - run: cd macos && swift build
+      - run: cd macos && swift test
 
   web:
     runs-on: ubuntu-latest
@@ -63,13 +86,16 @@ jobs:
       - run: cd web && npm ci
       - run: cd web && npx tsc --noEmit
       - run: cd web && npx vitest run
-      # 覆盖率只出报告、不设门槛（vitest.config.ts 里没有 thresholds），
-      # 因此这里不需要 --coverage 的阈值失败语义；报告存成 artifact 便于对比基线
-      - name: 覆盖率基线（report-only）
+      # 覆盖率判定：水位存 web/coverage-baseline.json，只拦"相对基线明显回退"
+      # （整体 0.3 个百分点、单组件 1.0）。不写 istanbul 硬阈值——写死一个数字
+      # 只会被顺手调低，改动没有 diff 可 review。
+      - name: 覆盖率（生成报告 + 基线判定）
         run: cd web && npx vitest run --coverage
+      - name: 覆盖率基线比对
+        run: node web/scripts/coverage-baseline.mjs --check
       - name: 打印覆盖率基线
         if: always()
-        run: node web/scripts/coverage-baseline.mjs
+        run: node web/scripts/coverage-baseline.mjs || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:

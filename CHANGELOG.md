@@ -29,6 +29,33 @@
 
 - **本机 pi 升级到 1.10.0**（原 0.74.2）：`docs/PI_RPC.md` 同步记录 1.10.0 真机复测结果——`test_real_pi.py` 3 passed / 1 skipped（权限往返该配置未触发），PiCore 完整链路实测收到 `stream.delta`、`usage.message` / `usage.session`、`turn.ended{reason:"settled"}`；1.10.0 的 `message_update` 已改为 delta-only，PiCore 读取 `assistantMessageEvent.delta` 的路径不受影响。**未改 PiCore / macOS / web 代码**。
 
+## [0.4.4] - 2026-12-31
+
+质量基建收口：把「自动化门禁很厚、但验证从没在真实 pi 和 CI 上真正跑过」这个短板补上。本版不加功能，只让门禁可信。
+
+### 修复
+
+- **端口被占时的启动行为不可读**：`picore/picore/__main__.py` 新增 `port_available()`，在打印「PiCore ... 启动中」**之前**预检端口；被占时输出中文「端口 127.0.0.1:NNNN 已被占用，PiCore 没有启动。通常是因为已经有一个 PiMac 在跑；先退出它，或用 --port 换一个端口。」并返回 3。此前 uvicorn 的 startup 只吐一行 `[Errno 48] address already in use`，而上一行日志已宣称"启动中"，用户看到的顺序是「启动中 → 英文 errno → 进程没了」。单实例锁兜不住这条：它锁的是 `base_dir`，换 base_dir / `--no-lock` / 锁残留都到不了锁那一步。预检带 `SO_REUSEADDR`，与 uvicorn/asyncio 的判定对齐，避免上一个实例刚退出时误报。
+
+### 新增
+
+- **CI 门禁与本地对齐（`quality.yml`）**：`arch` job 从 `macos-15` 改 `ubuntu-latest`——那四道检查是纯文本扫描 + git 命令，没有平台依赖；原先是"顺手"，代价是 mac runner 排队不可控（2026-12-22 的 `280a188` 因排队 20 分钟被 cancelled，四道门禁在最新提交上一次都没跑过，表现成"CI 红但代码全绿"）。补上缺失的两步 `check-event-coverage.mjs --self-test`、`check-doc-refs.mjs --self-test`，覆盖率改用 `coverage-baseline.mjs --check`（相对 `web/coverage-baseline.json` 回退即失败）。加 `concurrency` 组：同名分支连续 push 取消上一轮，避免 tag 与分支双触发互相排队。
+- **`swift test` 的失败会被当成通过**：CI 里 `swift test 2>&1 | grep -E "Executed .* tests"` 的退出码取的是 `grep` 的，而用例失败时输出里仍有 `Executed ... with N failures`，grep 照样成功。改为 build、test 分两步，退出码直接生效。
+- **真实 pi 回归入 CI（`.github/workflows/real-pi.yml`）**：每周一 01:00 UTC 定时 + 手动触发，装 `@earendil-works/pi-coding-agent` 后跑 `tests/test_real_pi.py`。需要仓库 secret `PI_PROVIDER_ENV` / `PI_PROVIDER_API_KEY`（可选 `PI_MODEL`）；**未配置时明确 SKIP 并写进 job summary，不假装成功**。之所以不放进每次 push 的门禁：一轮两分钟、要模型 key（计费），塞进反馈回路会让人开始习惯性忽略红叉。
+- **发版前门禁（`scripts/gate-release.sh`）**：打 tag 前的唯一入口。比 `check-all.sh` 多三件事——工作树必须干净、`v<版本>` 不能已存在、真机 pi 回归 + 打包自检；探测不到本机 `pi` 时输出明确 SKIP **并置 rc=1**（"这一层没跑"不等于"通过"）。
+- **验收探针（`scripts/acceptance-probe.py`）**：把 `docs/HUMAN-ACCEPTANCE.md` 里纯量化的项变成可重复测量——环境快照（含 pi 版本）、冷启动握手耗时（多次采样取中位数）、N 项目并发的进程数与 RSS（`--projects N`）、端口冲突时的报错质量。它驱动 `fake_pi`，报告里明确标注「RSS 代表 PiMac 包装层开销，不含模型推理」，不冒充真机数字。
+
+### 文档
+
+- **README 的「未对真实 `pi` 二进制做过实测」是过时表述**：0.3.1（pi 0.74）与 2026-12-21（pi 1.10.0）已两次真机联调，但两次都是本机手工跑的、不在每次提交的门禁里。改为如实的三段式：已实测两次 → 但日常门禁全跑 fake_pi，验证的是"我们对 pi 的理解" → 真机回归的三条路径（手工 `PIMAC_REAL_PI_BIN`、`gate-release.sh`、`real-pi.yml`）。中英文同步。
+- README 的 `check-all.sh` 步骤链顺序与脚本实际顺序不一致（事件名那步被写在 semgrep 之后），按真实顺序重写并补上"版本号一致性"这第一步；同时修掉 §4 里过时的用例数（93 → 101、10 文件 140 → 23 文件 373）。
+- `docs/HUMAN-ACCEPTANCE.md` 新增 §0.1：说明探针覆盖了哪一半、剩下哪一半仍是人的活，并明确「27 项动作组里没有任何一项可以因此被替代签字」。
+
+### 测试
+
+- `picore/tests/test_port_conflict.py` 新增 4 例：`port_available` 对空闲/占用端口的判定（含 TIME_WAIT 不误报）、端口被占时 `main()` 返回 3 且日志中文说清「被占 + 怎么办」、**关键回归：不得出现「启动中」**、有实例锁时走锁分支（退出码 2）且不误报成端口问题。日志断言用 `caplog` 而非读 `picore.log`——`configure_logging` 走 `basicConfig`，pytest 已给 root logger 装了 handler 时它是 no-op，文件里什么都不会有。
+- 计数更新：pytest `432 passed / 4 skipped`、macOS `Executed 101 tests, 0 failures`、Web `373 passed (23 files)`；真机 pi 回归 `3 passed, 1 skipped`（pi 1.10.0）。
+
 ## [0.4.3] - 2026-12-21
 
 按 `docs/ACCEPTANCE_REPORT.md` 第 0 节（对 `60fbdde` 的复验）继续收口。复验指出 0.4.2 的 `force` 保护把检查点回退改成了「点了就 409、没有确认入口」，该回归在本版修掉；同时补齐手机端检查点 / 工作树入口与三条 P2/P3 一致性问题。

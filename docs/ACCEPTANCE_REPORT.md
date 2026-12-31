@@ -237,6 +237,48 @@ istanbul 式硬阈值在这个仓里只会被顺手调低——它是「一个�
 
 ---
 
+### 0.9 本轮处置（0.4.4）：把门禁本身变得可信
+
+0.8 之后剩下的问题不在代码里，而在「验证到底有没有跑过」这件事上。本轮不加功能，只动门禁与文档：
+
+| 清单项 | 状态 | 落点 |
+|---|---|---|
+| 1. CI 的 `arch` job 排队被 cancel，最新提交上四道门禁没跑过 | 已闭环 | `quality.yml` 的 `arch` → `gates`，改跑 `ubuntu-latest`（纯文本扫描 + git，无平台依赖）；加 `concurrency` 取消同名分支的上一轮 |
+| 2. CI 缺两步、覆盖率不判定 | 已闭环 | 补 `check-event-coverage.mjs --self-test`、`check-doc-refs.mjs --self-test`；覆盖率换 `coverage-baseline.mjs --check` |
+| 3. `swift test | grep` 会吞掉失败 | 已闭环 | build、test 分两步，退出码直接生效 |
+| 4. 真 pi 回归永远只有「手工跑过」 | 部分闭环 | 新增 `real-pi.yml`（每周定时 + 手动，需 secret，未配则明确 SKIP）与 `scripts/gate-release.sh`（本地发版前强制，探测不到 pi 置 rc=1） |
+| 5. HUMAN-ACCEPTANCE 的量化项全靠人手工采样 | 部分闭环 | 新增 `scripts/acceptance-probe.py`，并把边界写进 `docs/HUMAN-ACCEPTANCE.md` §0.1 |
+| 6. 端口被占时的启动体验（本轮探针的副产物） | 已闭环 | `__main__.py` 的 `port_available()` + 中文可行动报错 + `picore/tests/test_port_conflict.py` 4 例 |
+
+#### 0.9.1 为什么 arch job 换平台要单独说
+
+`arch` job 原本跑在 `macos-15`，理由是「顺手」。2026-12-22 推送 `280a188` 时它启动后排队 20 分钟、连 `checkout` 都没跑就被 cancelled——四个 job 里 `picore` / `swift` / `web` / `semgrep` 全部 success，只有它没跑过，run 的结论却是 failure。这种「红得不明不白」最消耗信任：人看两次就开始不看了。
+
+那四道检查（版本一致性、架构约束、基线未增长、重复代码）本质是文本扫描加 `git` 命令，没有一行依赖 macOS。换成 `ubuntu-latest` 既去掉了排队风险，也顺带把「CI 里为什么要有 mac」这个理由收敛到只有 `swift` 一个。
+
+#### 0.9.2 为什么真 pi 回归不塞进每次 push
+
+会让人开始习惯性忽略门禁。真 pi 一轮两分钟、要模型 key、按量计费，塞进每 commit 的回路里，结果是大家学会了对红叉视而不见——比没有这道门禁更糟。所以拆成三层：日常 `check-all.sh`（fake_pi，快）、打 tag 前 `gate-release.sh`（真 pi + 打包，慢但只在关键节点）、每周 `real-pi.yml`（发现上游漂移）。
+
+三层都如实区分「跑过」与「没跑」：`gate-release.sh` 找不到 pi 时置 rc=1 而不是静默跳过，`real-pi.yml` 没配 secret 时写进 job summary 说明本轮未执行。
+
+#### 0.9.3 本轮新增用例
+
+| 文件 | 数量 | 覆盖 |
+|---|---|---|
+| `picore/tests/test_port_conflict.py` | +4 | `port_available` 空闲/占用判定（TIME_WAIT 不误报）、端口被占返回 3 且中文报错含解决路径、**不含误导性的「启动中」**、实例锁分支不受影响 |
+
+#### 0.9.4 0.4.4 实测基线
+
+| 项目 | 命令 | 结果 |
+|---|---|---|
+| Python 核心 | `env -u BAILIAN_API_KEY .venv/bin/python -m pytest -o addopts="" -q` | 432 passed / 4 skipped |
+| macOS | `swift build`、`swift test` | 构建通过；Executed 101 tests, 0 failures |
+| Web | `npx vitest run` | 373 passed（23 文件） |
+| **真实 pi** | `PIMAC_REAL_PI_BIN=/opt/homebrew/bin/pi pytest tests/test_real_pi.py` | 3 passed / 1 skipped（pi 1.10.0，123s） |
+| 验收探针 | `scripts/acceptance-probe.py --projects 5` | 冷启动中位数 101.0 ms；5 项目并发全部启动 575.9 ms，单进程约 16 MB，合计 79.4 MB |
+| 门禁 | `bash scripts/check-all.sh` | 全部通过 |
+
 ---
 
 ## 1. 验收环境与结果

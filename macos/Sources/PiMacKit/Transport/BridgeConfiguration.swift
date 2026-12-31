@@ -15,7 +15,7 @@ public struct BridgeConfiguration: Sendable, Equatable {
     ///
     /// 全仓唯一一处 Swift 字面量：`BridgeClient.RequestBuilder` 的默认参数引用它，避免两处
     /// 各写一个数字后各漂各的（历史上两处都是 `"0.3.0"`，真源早已是 `0.3.5`）。
-    public static let clientVersion = "0.4.3"
+    public static let clientVersion = "0.4.4"
 
     public let baseDirectory: URL
     public let tokenFile: URL

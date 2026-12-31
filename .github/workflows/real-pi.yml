@@ -1,0 +1,106 @@
+name: real-pi
+
+# 真实 pi 集成回归：补「所有自动化用例都跑在 fake_pi 上」这个最大盲区
+#
+# 为什么不在 quality.yml 里：一轮两分钟、要装 npm 全局包、要模型 API key（计费）。
+# 放进每次 push 的门禁里会把反馈周期拉垮，人就开始习惯性忽略红叉——比不跑更糟。
+#
+# 触发方式：
+#   1. 手动：Actions → real-pi → Run workflow（发版前必跑一次）
+#   2. 定时：每周一 01:00 UTC（北京 09:00），用于发现 pi 上游的行为漂移
+#
+# 需要配置的仓库 secret（Settings → Secrets and variables → Actions）：
+#   PI_PROVIDER_ENV        装 key 的环境变量名，例如 ANTHROPIC_API_KEY / OPENAI_API_KEY
+#   PI_PROVIDER_API_KEY    对应 provider 的 key
+#   PI_MODEL               可选，模型名（如 sonnet:high）；不填则由 pi 自己选默认模型
+#
+# 没配 secret 时本 workflow 会明确 SKIP（step 名称写出来），不会假装成功。
+# 注意：这层跑的是真模型调用，会产生费用；按周一次 + 单轮短 prompt（"Reply with the single word: pong"）。
+
+on:
+  workflow_dispatch:
+    inputs:
+      skip_model_turns:
+        description: '只跑不需要模型调用的用例（免费，但覆盖不到 prompt 流式）'
+        required: false
+        default: false
+        type: boolean
+  schedule:
+    - cron: '0 1 * * 1'
+
+concurrency:
+  group: real-pi
+  cancel-in-progress: false
+
+jobs:
+  real-pi:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }   # pi 是 npm 包，需要现代 node
+
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.11' }
+
+      - name: 检查是否配了模型凭据
+        id: creds
+        env:
+          PROVIDER_ENV: ${{ secrets.PI_PROVIDER_ENV }}
+          PROVIDER_KEY: ${{ secrets.PI_PROVIDER_API_KEY }}
+        run: |
+          if [ -z "${PROVIDER_KEY}" ]; then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::warning title=real-pi SKIPPED::未配置 PI_PROVIDER_API_KEY，真实 pi 回归本轮跳过。这不是通过，是没跑。"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+            echo "凭据已配置（环境变量名：${PROVIDER_ENV:-未填，默认 ANTHROPIC_API_KEY}）"
+          fi
+
+      - name: 安装 picore
+        if: steps.creds.outputs.ready == 'true'
+        run: pip install -e ./picore[dev]
+
+      - name: 安装真实 pi
+        if: steps.creds.outputs.ready == 'true'
+        run: |
+          npm install -g @earendil-works/pi-coding-agent
+          pi --version
+
+      - name: 真实 pi 回归（契约 + 模型轮次）
+        if: steps.creds.outputs.ready == 'true'
+        env:
+          PROVIDER_ENV: ${{ secrets.PI_PROVIDER_ENV }}
+          PROVIDER_KEY: ${{ secrets.PI_PROVIDER_API_KEY }}
+          MODEL: ${{ secrets.PI_MODEL }}
+          SKIP_TURNS: ${{ inputs.skip_model_turns }}
+        run: |
+          # 把 key 装到 provider 期望的环境变量名下（pi 读的是各家自己的变量名，
+          # 不是一个统一的 PI_API_KEY）
+          NAME="${PROVIDER_ENV:-ANTHROPIC_API_KEY}"
+          export "${NAME}=${PROVIDER_KEY}"
+          if [ -n "${MODEL}" ]; then export PI_MODEL="${MODEL}"; fi
+
+          REAL_PI="$(command -v pi)"
+          echo "pi = ${REAL_PI} ($( pi --version | head -1 ))"
+
+          if [ "${SKIP_TURNS}" = "true" ]; then
+            # 只跑契约层（握手 / 同步命令），不打模型
+            cd picore && PIMAC_REAL_PI_BIN="${REAL_PI}" \
+              python -m pytest -o addopts="" -q -k "reaches_ready or get_messages" tests/test_real_pi.py
+          else
+            cd picore && PIMAC_REAL_PI_BIN="${REAL_PI}" \
+              python -m pytest -o addopts="" -q tests/test_real_pi.py
+          fi
+
+      - name: 记录未跑（无凭据）
+        if: steps.creds.outputs.ready != 'true'
+        run: |
+          {
+            echo "### real-pi：本轮未执行"
+            echo ""
+            echo "未配置 \`PI_PROVIDER_API_KEY\`，真实 pi 回归没有跑。"
+            echo "当前仓库的自动化用例全部基于 \`picore/fake_pi/\`，验证的是「我们对 pi 的理解」，不是「pi 的真实行为」。"
+            echo "配置方法见本 workflow 头注释。"
+          } >> "$GITHUB_STEP_SUMMARY"

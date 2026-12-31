@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import argparse
+import socket
 import dataclasses
 import logging
 import logging.handlers
@@ -57,6 +58,22 @@ def configure_logging(settings: Settings, level: str) -> None:
     logging.basicConfig(level=getattr(logging, level.upper(), logging.INFO), handlers=[console, handler])
 
 
+def port_available(host: str, port: int) -> bool:
+    """端口能不能 bind。只是自检，不占位——真正 bind 由 uvicorn 做。
+
+    允许 ``SO_REUSEADDR`` 是为了和 uvicorn 的判定对齐：POSIX 下 asyncio 的
+    ``create_server`` 默认就带这个选项，纯处于 TIME_WAIT 的端口不算被占。
+    不带这个选项会误报——上一个实例刚退出时，用户会莫名起不来。
+    """
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            sock.bind((host, port))
+        except OSError:
+            return False
+    return True
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     settings = Settings.from_env()
@@ -89,6 +106,18 @@ def main(argv: list[str] | None = None) -> int:
         app = create_app(engine)
         token = engine.settings.token
         shown = token if args.print_token and token else (f"{token[:6]}…" if token else "(只读模式无 token)")
+        # 端口预检必须在"启动中"这句之前：uvicorn 的 startup 失败只吐一行
+        # ``[Errno 48] address already in use``，而上一行日志已经宣称"启动中"，
+        # 用户看到的顺序是「启动中 → 英文 errno → 进程没了」，看不出是被占用。
+        # 单实例锁只保护同一个 base_dir，换 base_dir / --no-lock / 锁残留都到不了这里。
+        if not port_available(settings.host, settings.port):
+            logger.error(
+                "端口 %s:%s 已被占用，PiCore 没有启动。"
+                "通常是因为已经有一个 PiMac 在跑；先退出它，或用 --port 换一个端口。",
+                settings.host,
+                settings.port,
+            )
+            return 3
         logger.info(
             "PiCore %s / protocol %s 启动中：http://%s:%s（token: %s，只读: %s，pi: %s）",
             SERVER_VERSION,

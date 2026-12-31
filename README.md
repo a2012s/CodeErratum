@@ -3,7 +3,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
 [![Platform](https://img.shields.io/badge/platform-macOS%2014%2B-lightgrey.svg)](./macos/Package.swift)
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue.svg)](./picore/pyproject.toml)
-[![Version](https://img.shields.io/badge/version-0.4.3-blue.svg)](./CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.4.4-blue.svg)](./CHANGELOG.md)
 
 [English](./README.en.md) | 简体中文
 
@@ -59,7 +59,7 @@
 以下都是**已知且有意保留**的边界，不要当 bug 提：
 
 1. **后台任务 / 长任务不在 v1 范围（扩展可用）**。`picore` 只实现了 prompt / steer / abort / get_messages / new_session / switch_session / compact / extension_ui_response（见 `picore/picore/rpc/commands.py`），没有后台任务命令与事件。该能力属于后续扩展，v1 不承诺。同理，会话删除只是移入 `_trash`，物理清理由 `POST /api/sessions-trash/collect` 手动触发（默认 `dryRun` 可先预览），没有定时任务、不会自动清理；macOS 端提供「会话回收站」窗口（`⌘⇧T`，见「macOS 原生壳」）做预览 → 二次确认 → 清理，Web 端暂无此入口；超过 30 天 / 500 条 / 512 MiB 时只把 `stats.overLimit` 置真，不会自动删。
-2. **`pi` 需自行安装，本项目不附带也不分发它**。PiMac 在运行期以 `pi --mode rpc` 调用你本机已安装的 `pi`，仓库内只有纯 Python 的协议模拟器 `picore/fake_pi/`。`pi` 的使用与许可以其上游为准（见 [docs/DEPENDENCIES.md](./docs/DEPENDENCIES.md) §6）。此外**未对真实 `pi` 二进制做过实测**。全部 RPC 结论来自 `picore/fake_pi/fake_pi.py`（模拟器，可用 `FAKE_PI_MODE` 注入 crash / no_ready / garbage / hang_turn / flood / exit_mid_turn）。已提供可选真机集成测试 `picore/tests/test_real_pi.py`（默认 skip，设置 `PIMAC_REAL_PI_BIN=/path/to/pi` 才执行，覆盖握手 / prompt 流式 / get_messages / 权限往返）；未跑过真机时，接入前仍须按 `docs/PI_RPC.md` §6 核对。
+2. **`pi` 需自行安装，本项目不附带也不分发它**。PiMac 在运行期以 `pi --mode rpc` 调用你本机已安装的 `pi`，仓库内只有纯 Python 的协议模拟器 `picore/fake_pi/`。`pi` 的使用与许可以其上游为准（见 [docs/DEPENDENCIES.md](./docs/DEPENDENCIES.md) §6）。真实 `pi` 已两次实测（0.74 首测，据此修正了就绪握手、`prompt` / `steer` 字段名、turn 收尾与增量外形；1.10.0 复测通过），但**这两次都是本机手工跑的，不在每次提交的自动门禁里**：日常 `bash scripts/check-all.sh` 全部跑在 `picore/fake_pi/fake_pi.py`（模拟器，可用 `FAKE_PI_MODE` 注入 crash / no_ready / garbage / hang_turn / flood / exit_mid_turn）上，验证的是「我们对 pi 的理解」，不是「pi 的真实行为」。真机回归有三条路径：① `PIMAC_REAL_PI_BIN=/path/to/pi .venv/bin/python -m pytest tests/test_real_pi.py`（覆盖握手 / prompt 流式 / get_messages / 权限往返）；② 打 tag 前跑 `bash scripts/gate-release.sh`，它会自动探测本机 `pi` 并跑回归，探测不到就明确 SKIP 而不是假装通过；③ `.github/workflows/real-pi.yml`（每周定时 + 手动触发，需配 `PI_PROVIDER_API_KEY` secret，会产生模型调用费用）。换 pi 版本或首次接入其他机器时，仍须按 `docs/PI_RPC.md` §6 逐项核对。
 3. **数学公式不渲染**。`$...$` / `$$...$$` 一律降级为等宽纯文本（macOS `ChatModels.swift` 的 `MarkdownLite`、`ConversationView.swift` 的 `segmentView`，Web `markdown.tsx`），不引入 KaTeX。
 4. **不提供正式签名 / 公证 / DMG**。`deploy/make_app_bundle.sh` 可产出本机可双击运行的 `PiMac.app`，但只能用 ad-hoc 签名（`codesign --force --deep -s -`）；本机 `security find-identity -v -p codesigning` 为 0 个有效身份，因此**无法做开发者签名、notarytool 公证与票据装订**，产物不能分发给其他机器。DMG 打包仍是待完成项。别人下载后会被 Gatekeeper 拦截，三种实际使用方式与补齐正式分发的步骤见 [docs/DISTRIBUTION.md](./docs/DISTRIBUTION.md)。
 5. **登录项与密钥存储已实现，但受签名条件限制**。登录项走 `SMAppService.mainApp.register()`（`macos/Sources/PiMacApp/Support/LoginItemController.swift`），ad-hoc 签名下少数系统版本会判为「需审批」或「未找到」，此时设置界面给出明确提示与 `deploy/dev.pimac.core.plist` 的 launchd 兜底命令；API Key 只存系统钥匙串（`macos/Sources/PiMacKit/Support/KeychainStore.swift`），服务端只留内存。
@@ -102,10 +102,10 @@
 # 1) Python 核心（379 个用例：375 通过 + 4 跳过；跳过的 4 个是需要真 pi 的 test_real_pi）
 cd picore && .venv/bin/python -m pytest -p no:cacheprovider
 
-# 2) macOS 客户端（93 个用例）
+# 2) macOS 客户端（101 个用例）
 cd macos && swift test
 
-# 3) Web 单测（10 个测试文件、140 个用例）
+# 3) Web 单测（23 个测试文件、373 个用例）
 cd web && npm test
 
 # 4) Web 端到端冒烟（需 Chrome；PATH 前置 Homebrew 以规避系统 node 的 hardened runtime）
@@ -114,10 +114,12 @@ cd web && PATH=/opt/homebrew/bin:$PATH node scripts/e2e-smoke.mjs
 
 补充：
 
-- 三端一起跑：`bash scripts/check-all.sh`，依次是架构约束（`check-arch.mjs --strict`）→ 协议样例未漂移（`gen-protocol-fixtures.mjs --check`）→ 文档引用（`check-doc-refs.mjs --self-test`，含 47 份文档、116 处符号引用）→ 基线只减不增（`check-baseline-growth.mjs`）→ 重复代码报告（`check-dup.mjs --report-only`）→ semgrep 安全规则（只拦 ERROR 级；未安装 semgrep 时该步 rc=1）→ 协议事件名 ↔ 三端实现（`check-event-coverage.mjs --self-test`）→ pytest → `swift build` + `swift test` → `tsc --noEmit` → `vitest run` → 覆盖率基线判定（`web/scripts/coverage-baseline.mjs --check`，相对 `web/coverage-baseline.json` 回退即失败）。
+- 三端一起跑：`bash scripts/check-all.sh`，依次是版本号一致性（`check-version.mjs`，真源是 `picore/picore/__init__.py`）→ 架构约束（`check-arch.mjs --strict`）→ 协议样例未漂移（`gen-protocol-fixtures.mjs --check`）→ 协议事件名 ↔ 三端实现（`check-event-coverage.mjs --self-test`）→ 文档引用（`check-doc-refs.mjs --self-test`，含 47 份文档、116 处符号引用）→ 基线只减不增（`check-baseline-growth.mjs`）→ 重复代码报告（`check-dup.mjs --report-only`）→ semgrep 安全规则（只拦 ERROR 级；未安装 semgrep 时该步 rc=1）→ pytest → `swift build` + `swift test` → `tsc --noEmit` → `vitest run` → 覆盖率基线判定（`web/scripts/coverage-baseline.mjs --check`，相对 `web/coverage-baseline.json` 回退即失败）。
+- 发版前门禁：`bash scripts/gate-release.sh`，比 `check-all.sh` 多三件事——工作树必须干净、`v<版本>` 不能已存在、真机 pi 回归（探测不到 pi 会明确 SKIP 并让 rc=1，不会假装通过）+ 打包自检。打 tag 前跑这一条就够。
+- 验收探针：`picore/.venv/bin/python scripts/acceptance-probe.py --md 2>/dev/null` 输出一份量化报告（环境快照、冷启动握手耗时、N 项目并发 RSS、端口冲突时的报错质量），把 `docs/HUMAN-ACCEPTANCE.md` 里能自动化的那几项变成可重复测量；它用 `fake_pi` 起子进程，所以 RSS 代表 PiMac 包装层开销，不含模型推理。
 - 打包 `PiMac.app`：`bash deploy/make_app_bundle.sh`（组装 + `plutil -lint` + ad-hoc 签名，末尾打印绝对路径），细节见 §5.3。
 - Web 冒烟可单跑场景：`node scripts/e2e-smoke.mjs --only pair` / `--only reconnect` / `--only readonly` / `--only rw`；工作目录默认 `${TMPDIR}/pimac-web-e2e`，产物默认 `${WORK}/artifacts`。
-- 最近一次实测（2026-12-22）：pytest `428 passed, 4 skipped`；`swift test` `Executed 101 tests, 0 failures`；`vitest run` `373 passed (23 files)`；`node scripts/check-arch.mjs --diff`、`check-baseline-growth.mjs`、`check-doc-refs.mjs`、`check-version.mjs`、`gen-protocol-fixtures.mjs --check` 全绿。
+- 最近一次实测（2026-12-31）：pytest `432 passed, 4 skipped`；`swift test` `Executed 101 tests, 0 failures`；`vitest run` `373 passed (23 files)`；真机 pi 回归 `3 passed, 1 skipped`（pi 1.10.0）；`node scripts/check-arch.mjs --diff`、`check-baseline-growth.mjs`、`check-doc-refs.mjs`、`check-version.mjs`、`gen-protocol-fixtures.mjs --check`、`check-event-coverage.mjs` 全绿。
 
 ---
 

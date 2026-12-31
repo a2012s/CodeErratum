@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "picore"
-version = "0.4.3"
+version = "0.4.4"
 description = "PiMac 本地桥接守护进程：把 pi --mode rpc 包装成带认证的本地 HTTP/WebSocket 服务"
 readme = "README.md"
 license = "MIT"

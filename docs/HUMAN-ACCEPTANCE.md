@@ -29,6 +29,24 @@ AIGC:
 | 6. 分发与合规 | DC-01 ~ DC-04 | 4 | 3 | 1 |
 | **合计** | | **27 项动作组** | **20** | **7** |
 
+### 0.1 已被脚本覆盖的部分（半自动，不能替代人工签字）
+
+`scripts/acceptance-probe.py` 把下面这些**纯量化**的项变成了可重复测量，跑一条命令
+`picore/.venv/bin/python scripts/acceptance-probe.py --md` 就能出报告。它覆盖的是
+「测量手段」这一半，**判断标准仍然要人定**（例如"15.8 MB/进程"算不算可接受）。
+
+| 对应编号 | 探针覆盖到的部分 | 仍然需要人做的部分 |
+|---|---|---|
+| RC-01 | 环境快照：OS / Python / Node / Swift / **pi 版本** / git 一次列全 | 换机器、换 pi 版本后的功能是否仍正确（那要真机跑一轮） |
+| CT-04 | N 个项目并发的进程数、全部启动耗时、单进程与合计 RSS（`--projects N` 可调） | 真实项目各发一轮时的 CPU 曲线、是否互相阻塞——探针用 `fake_pi`，不含模型推理 |
+| PF-01 | 冷启动握手耗时中位数（多次采样）、多进程 RSS 基线 | 2 小时真实长会话的增长曲线（要真人挂机） |
+| — | 端口冲突时的报错质量（退出码、是否中文说清「被占 + 怎么办」、是否出现误导性的「启动中」） | 无（这一项已完全自动化，并已固化为 `picore/tests/test_port_conflict.py`） |
+
+**注意探针的边界**：它起的子进程是 `picore/fake_pi`，所以 RSS 代表"PiMac 包装层的开销"，
+不代表用户真实对话时的内存峰值。上表只是把**测量**这一半自动化了，**27 项动作组里没有任何一项
+可以因此被替代签字**——连 CT-04 也还差"真实项目各发一轮时的 CPU 曲线"那一半；而"另一台机器试
+`/pair/claim`""lldb 读内存"这类，本质上只有人能回答。探针的价值在于：人做判定时不必再手工采样。
+
 ---
 
 ## 1. 真实环境兼容性
@@ -58,7 +76,7 @@ AIGC:
 | CT-01 [现在] | 同一 project 两个客户端同时发 prompt（单 pi 进程内并发 turn） | 真实 pi 是否支持并发 turn 未知，fake_pi 不模拟该语义 | 可指明进程模型：一 project 一 `PiProcess`（`supervisor.py` 的 `ProjectRuntime`），同 project 多客户端共享；`ui.request` 去重有测试 | □ 手机 PWA 与 macOS App 同时对一个 project 发 prompt，观察是否串话/丢 delta/权限卡片错投 | picore 维护者 |
 | CT-02 [现在] | 断线重连在真实网络抖动下的重放（WiFi→有线、合盖唤醒） | e2e 的 reconnect 是进程内伪造断线，不产生真实 TCP 半开与系统休眠 | `test_stream_sessions.py` 已钉死 `fromSeq` 语义与 `truncated` 标记；web 侧 `ledger.test.ts` 钉死按 seq 重建 | □ 长回答中切换网络并合盖 30 秒，确认界面无重复文本、无空洞；□ 观察 `stream.resend` 是否置 `truncated` 且 UI 有提示 | Web 端维护者 |
 | CT-03 [现在] | 子进程在 turn 中途退出的清理时序 | fake_pi 有 `FAKE_PI_MODE=exit_mid_turn/crash`，但没有任何用例消费该模式；真实崩溃时的「turn 收尾 + 会话落盘 + 进程回收」顺序无法自动判对错 | fake_pi 注入开关已就位（README §2.2 列出 6 种模式），可一键起重放 | □ `FAKE_PI_MODE=exit_mid_turn` 起一次，人工确认：turn 以 `error/failed` 收尾、界面不留转圈、`pgrep` 无残留进程、`.jsonl` 完整 | picore 维护者 |
-| CT-04 [v2] | 多项目并行多进程的资源竞争与端口/状态争用 | 需要同时开 N 个真项目，AI 只能开 fake | 进程模型一 project 一进程已明确，可给出「N 项目 = N 进程 + N 内存副本」的算术 | □ 同时开 3 个真实项目各发一轮，观察 CPU/内存曲线与是否互相阻塞 | picore 维护者 |
+| CT-04 [v2] | 多项目并行多进程的资源竞争与端口/状态争用 | 需要同时开 N 个真项目，AI 只能开 fake | **进程数与 RSS 已由 `scripts/acceptance-probe.py --projects N` 量化**（只差真项目的 CPU 曲线）；进程模型一 project 一进程已明确 | □ 同时开 3 个真实项目各发一轮，观察 CPU/内存曲线与是否互相阻塞 | picore 维护者 |
 
 ## 4. 人机交互与体验
 
