@@ -110,11 +110,12 @@
 | 6 | FR-401~406 权限确认 | `extension_ui_request` / `extension_ui_response` | 事件字段名（`method`/`kind`/`uiType`）、回答字段名 | 三字段都试；四类 kind 归一化；无法归一化 → `event(ui.unsupported)` + 审计，不静默吞 |
 | 7 | FR-501~504 文件与变更浏览 | **不依赖 pi**（PiCore 自实现 `/fs/*`、`/git/*`） | — | 无 pi 依赖，已由 pytest 覆盖；`git` 不可用时 `gitAvailable=false` |
 
-除上表外，还有两项**已声明但未落地**：
+**pi 版本门禁已落地**（原「只有枚举、无抛出点」已闭环）：`picore/picore/pi_version.py` 的 `probe_version` / `is_supported` / `ensure_supported` 在 `Supervisor.start()` spawn 之前执行，要求 `>= 0.74` 且主版本 `<= 1`，不支持则抛 503 `PI_VERSION_UNSUPPORTED`（`details` 带 `version` / `requirement`），同时写 `last_error` 与 `action="pi.version.reject"` 审计；`pi --version` 解析不出时放行（交给 `PI_NOT_FOUND` / `PI_SPAWN_FAILED`）。
+
+除上表外，还有一项**已声明但未落地**：
 
 | 项 | 事实 | 影响 |
 |---|---|---|
-| pi 版本门禁（PRD §11.3 要求锁定 1.x） | `PI_VERSION_UNSUPPORTED` 仅存在于 `picore/picore/errors.py` 与 `protocol/bridge.schema.json:201`，**全仓无抛出点**；`pi_version` 只用于 `/health` 与 `hello.ack` 展示 | 版本不匹配不会拒绝启动，只会显示版本号 |
 | 后台任务（PRD 标 P0 的扩展契约） | 无对应 RPC 命令构造与事件消费 | 该能力当前不可用，详见 `docs/REVIEW_FIXES.md` |
 
 ---
@@ -190,7 +191,7 @@
 | §7.2 pi 命令集 | §1 命令核对表 |
 | §7.3.2 消息族 | §2 事件核对表 |
 | §8.4 权限确认中心 | §3 第 6 项 |
-| §11.3 兼容性（pi 锁定 1.x） | §3 末表"pi 版本门禁未落地" |
+| §11.3 兼容性（pi 锁定 1.x） | §3 末「pi 版本门禁已落地」说明 |
 | 评审 B4 | §3 全表；`docs/REVIEW_FIXES.md` B4 条目 |
 | 评审附录 B | 本文件 |
 *（内容由AI生成，仅供参考）*

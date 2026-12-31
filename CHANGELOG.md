@@ -36,6 +36,10 @@
   - Web 手机端补齐会话操作、变更操作、通知与运行态控制；`protocol/fixtures/messages.json` 按 schema 重新生成（56 条）。
 - **测试与文档**：新增 `picore/tests/test_workflow_ops.py`（10 例：崩溃收尾、模型/思考/steer 往返、Plan 前缀不改广播原文、git stage/commit/revert、reveal 路径越界拒绝、检查点创建/列表/回退、worktree 登记项目、收件箱汇总）、`web/tests/usage.test.ts`（7 例）与 `macos/Tests/PiMacKitTests/WorkflowModelsTests.swift`（6 例：session.state / get_available_models / 检查点 / 收件箱解码与缺字段容忍）；`docs/PROTOCOL.md` 补 §3.1.2「Plan 模式、检查点与崩溃收尾」与新增路由；`protocol/bridge.schema.json` 新增 `$defs.setPlanMode`、`sessionState.planMode`、`event` 枚举 `checkpoint.created`。
 
+### 文档
+
+- 修正过期描述：`AGENTS.md` 与 `docs/PI_RPC.md` 里「pi 版本门禁未落地、全仓无抛出点」已与实现不符（`pi_version.ensure_supported` 已在 `Supervisor.start()` spawn 前拦截），改为准确说明及其放行边界；`README.en.md` 补上用量汇总 / Git 分支与历史 / 回收站入口与最新测试计数（pytest 440、swift 125、vitest 437）。
+
 ### 变更
 
 - **本机 pi 升级到 1.10.0**（原 0.74.2）：`docs/PI_RPC.md` 同步记录 1.10.0 真机复测结果——`test_real_pi.py` 3 passed / 1 skipped（权限往返该配置未触发），PiCore 完整链路实测收到 `stream.delta`、`usage.message` / `usage.session`、`turn.ended{reason:"settled"}`；1.10.0 的 `message_update` 已改为 delta-only，PiCore 读取 `assistantMessageEvent.delta` 的路径不受影响。**未改 PiCore / macOS / web 代码**。

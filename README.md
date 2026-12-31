@@ -115,7 +115,7 @@ cd web && PATH=/opt/homebrew/bin:$PATH node scripts/e2e-smoke.mjs
 
 补充：
 
-- 三端一起跑：`bash scripts/check-all.sh`，依次是版本号一致性（`check-version.mjs`，真源是 `picore/picore/__init__.py`）→ 架构约束（`check-arch.mjs --strict`）→ 协议样例未漂移（`gen-protocol-fixtures.mjs --check`）→ 协议事件名 ↔ 三端实现（`check-event-coverage.mjs --self-test`）→ 文档引用（`check-doc-refs.mjs --self-test`，含 47 份文档、116 处符号引用）→ 基线只减不增（`check-baseline-growth.mjs`）→ 重复代码报告（`check-dup.mjs --report-only`）→ semgrep 安全规则（只拦 ERROR 级；未安装 semgrep 时该步 rc=1）→ pytest → `swift build` + `swift test` → `tsc --noEmit` → `vitest run` → 覆盖率基线判定（`web/scripts/coverage-baseline.mjs --check`，相对 `web/coverage-baseline.json` 回退即失败）。
+- 三端一起跑：`bash scripts/check-all.sh`，依次是版本号一致性（`check-version.mjs`，真源是 `picore/picore/__init__.py`）→ 架构约束（`check-arch.mjs --strict`）→ 协议样例未漂移（`gen-protocol-fixtures.mjs --check`）→ 协议事件名 ↔ 三端实现（`check-event-coverage.mjs --self-test`）→ 文档引用（`check-doc-refs.mjs --self-test`，含 49 份文档、118 处符号引用）→ 基线只减不增（`check-baseline-growth.mjs`）→ 重复代码报告（`check-dup.mjs --report-only`）→ semgrep 安全规则（只拦 ERROR 级；未安装 semgrep 时该步 rc=1）→ pytest → `swift build` + `swift test` → `tsc --noEmit` → `vitest run` → 覆盖率基线判定（`web/scripts/coverage-baseline.mjs --check`，相对 `web/coverage-baseline.json` 回退即失败）。
 - 发版前门禁：`bash scripts/gate-release.sh`，比 `check-all.sh` 多三件事——工作树必须干净、`v<版本>` 不能已存在、真机 pi 回归（探测不到 pi 会明确 SKIP 并让 rc=1，不会假装通过）+ 打包自检。打 tag 前跑这一条就够。
 - 验收探针：`picore/.venv/bin/python scripts/acceptance-probe.py --md 2>/dev/null` 输出一份量化报告（环境快照、冷启动握手耗时、N 项目并发 RSS、端口冲突时的报错质量），把 `docs/HUMAN-ACCEPTANCE.md` 里能自动化的那几项变成可重复测量；它用 `fake_pi` 起子进程，所以 RSS 代表 PiMac 包装层开销，不含模型推理。
 - 打包 `PiMac.app`：`bash deploy/make_app_bundle.sh`（组装 + `plutil -lint` + ad-hoc 签名，末尾打印绝对路径），细节见 §5.3。

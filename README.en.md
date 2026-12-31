@@ -29,9 +29,10 @@ Every path below is **prefixed with `/api`** (the WebSocket is `/api/ws`; `/` an
 | Sessions | `GET /api/sessions`, `GET /api/sessions/{id}`, `POST /api/sessions/{id}/delete`, `GET /api/sessions-trash`, `POST /api/sessions-trash/collect` | Session files live under the sessions root (validated by `ensure_within`); delete is a **soft delete into `_trash`**; physical cleanup is `collect`, which supports a `dryRun` preview and defaults to 30 days / 500 entries / 512 MiB (`TRASH_MAX_AGE_DAYS` / `TRASH_MAX_ENTRIES` / `TRASH_MAX_BYTES` in `sessions.py`); once exceeded, `GET /api/sessions-trash` reports `stats.overLimit` as true |
 | Streaming chat | `WS /api/ws` | First frame must be `hello`, server replies `hello.ack` (with `capabilities`); `stream.delta` carries `seq`, reconnects resume via `stream.resend` with `lastSeq` |
 | Permission cards | `GET /api/permissions`, `POST /api/permissions/{id}/answer`, `/close` plus `ui.request` / `ui.resolved` pushes | A repeated `permissionId` reuses the existing card instead of delivering a duplicate |
-| Model secrets & providers | `PUT /api/secrets`, `GET /api/secrets`, `DELETE /api/secrets/{name}`, `GET /api/providers` | Registry of 21 providers (`PROVIDERS` in `providers.py`); secret keys are returned masked (last 4 chars), config keys in plaintext. See §5.1 |
+| Model secrets & providers | `PUT /api/secrets`, `GET /api/secrets`, `DELETE /api/secrets/{name}`, `POST /api/secrets/probe`, `GET /api/providers` | Registry of 22 providers (`PROVIDERS` in `providers.py`, including 1 custom provider); secret keys are returned masked (last 4 chars), config keys in plaintext; `probe` sends one read-only request to verify a key without storing or billing it. See §5.1 |
 | File browsing | `GET /api/fs/list`, `/fs/file`, `/fs/excluded` | 2 MB per-file limit (`max_file_bytes`); out-of-root paths are rejected |
-| Git | `GET /api/git/changes`, `/git/diff`, `/git/worktrees`, `POST /api/git/worktrees/remove` | 3000-line diff limit (`max_diff_lines`); git subcommands are allow-listed |
+| Git | `GET /api/git/changes`, `/git/diff`, `/git/worktrees`, `/git/branches`, `/git/log`, `POST /api/git/worktrees/remove`, `POST /api/git/checkout` | 3000-line diff limit (`max_diff_lines`); git subcommands are allow-listed; `checkout` switches or creates a branch and refuses with 409 `GIT_WORKTREE_DIRTY` when the worktree is dirty (untracked files included) |
+| Usage summary | `GET /api/usage/summary`, `GET /api/usage/export` | Read-only aggregation over assistant `usage` entries in session jsonl files (no extra storage, `usage.py`): today / last N days (1–365, default 30), per-model and per-day breakdowns, cache hit rate `cacheRead / (input + cacheRead)`; `export` returns a CSV / JSON attachment |
 | Command risk analysis | `GET /api/translate/rules`, `POST /api/translate` | 41-rule table (`picore/picore/translate/commands.json`); returns a risk level and rationale, **never executes** |
 | Audit | `GET /api/audit` | Every sensitive action is appended to `logs/audit.log` (JSONL): timestamp, argv, origin, result |
 
@@ -49,7 +50,7 @@ The server is also a static file host: when `picore/picore/static/` exists, `/`,
 
 - React + Vite, dependency-free Markdown rendering (no KaTeX, no WebView); `web/src/bridge/client.ts` reuses the same WS protocol.
 - Screens: connect (`ConnectScreen`), transcript (`ChatView` / `Composer`), session drawer, files, permission cards, read-only banner; model selection lives in `hooks/useModel.ts`, network errors are normalized in `state/model.ts`.
-- Unit tests in `web/tests/` (Vitest + Testing Library, jsdom, 140 cases across 10 files): reconnect ledger rebuilding by seq, Markdown and link safety, protocol fixtures, permission card, composer (steer / model & thinking / plan / retry / context warning) and usage formatting.
+- Unit tests in `web/tests/` (Vitest + Testing Library, jsdom, 437 cases across 29 files): reconnect ledger rebuilding by seq, Markdown and link safety, protocol fixtures, permission card, composer (steer / model & thinking / plan / retry / context warning), usage summary panel, git branches / history, session trash panel and formatting helpers.
 - Installable as a PWA: `public/manifest.webmanifest` + `public/sw.js`; the build can be served by `npm run dev` or hosted by picore's static server (see above).
 
 ---
@@ -58,7 +59,7 @@ The server is also a static file host: when `picore/picore/static/` exists, `/`,
 
 These are **known, deliberate boundaries** — please don't file them as bugs:
 
-1. **No background / long-running tasks in v1 (extensible)**. `picore` implements only prompt / steer / abort / get_messages / new_session / switch_session / compact / extension_ui_response (see `picore/picore/rpc/commands.py`); there are no background-task commands or events. That capability is future work, not a v1 promise. Likewise, deleting a session only moves it into `_trash`: physical cleanup is manually triggered via `POST /api/sessions-trash/collect` (a `dryRun` preview is available and is the default), with no scheduled job and no automatic deletion; the macOS app ships a 「会话回收站」 (session trash) window (`⌘⇧T`, see "macOS native shell") that previews → asks for confirmation → collects, while the Web client has no such entry point yet; past 30 days / 500 entries / 512 MiB it merely sets `stats.overLimit` and never deletes on its own.
+1. **No background / long-running tasks in v1 (extensible)**. `picore` implements only prompt / steer / abort / get_messages / new_session / switch_session / compact / extension_ui_response (see `picore/picore/rpc/commands.py`); there are no background-task commands or events. That capability is future work, not a v1 promise. Likewise, deleting a session only moves it into `_trash`: physical cleanup is manually triggered via `POST /api/sessions-trash/collect` (a `dryRun` preview is available and is the default), with no scheduled job and no automatic deletion; the macOS app ships a 「会话回收站」 (session trash) window (`⌘⇧T`, see "macOS native shell") and the Web client opens the same trash panel from the 🗑 button in the top bar, both following preview → confirmation → collect; past 30 days / 500 entries / 512 MiB it merely sets `stats.overLimit` and never deletes on its own.
 2. **You install `pi` yourself; this project neither bundles nor redistributes it**. At runtime PiMac calls the `pi` you already have on your machine via `pi --mode rpc`; the only thing in the repo is a pure-Python protocol simulator at `picore/fake_pi/`. Usage and licensing of `pi` are governed by upstream (see [docs/DEPENDENCIES.md](./docs/DEPENDENCIES.md) §6). The real `pi` **has** been exercised twice (0.74 first, which corrected the readiness handshake, `prompt` / `steer` field names, turn completion and delta shape; 1.10.0 re-verified), but **both runs were manual, on the maintainer's machine, and are not part of the per-commit gate**: day-to-day `bash scripts/check-all.sh` runs entirely against `picore/fake_pi/fake_pi.py` (a simulator; `FAKE_PI_MODE` injects crash / no_ready / garbage / hang_turn / flood / exit_mid_turn), so it verifies *our understanding of pi*, not *pi's actual behaviour*. Three ways to run the real thing: ① `PIMAC_REAL_PI_BIN=/path/to/pi .venv/bin/python -m pytest tests/test_real_pi.py` (handshake / streaming prompt / get_messages / permission round-trips); ② `bash scripts/gate-release.sh` before tagging — it auto-detects a local `pi` and runs the regression, and reports an explicit SKIP instead of a fake pass when none is found; ③ `.github/workflows/real-pi.yml` (weekly schedule + manual dispatch, needs a `PI_PROVIDER_API_KEY` secret; this makes paid model calls). When switching `pi` versions or wiring up a new machine, verify against `docs/PI_RPC.md` §6 item by item.
 3. **Math is not rendered**. `$...$` / `$$...$$` degrade to monospaced plain text (macOS `MarkdownLite` in `ChatModels.swift`, `segmentView` in `ConversationView.swift`; `markdown.tsx` on the Web). KaTeX is deliberately not introduced.
 4. **No real code signing / notarization / DMG**. `deploy/make_app_bundle.sh` produces a locally double-clickable `PiMac.app`, but it can only be ad-hoc signed (`codesign --force --deep -s -`); `security find-identity -v -p codesigning` reports zero valid identities on the development machine, so **developer signing, notarytool notarization and ticket stapling are not possible**, and the artifact cannot be distributed to other machines. DMG packaging remains unfinished. Downloads are blocked by Gatekeeper; the three practical ways to use it, and the steps to enable real distribution, are documented in [docs/DISTRIBUTION.md](./docs/DISTRIBUTION.md).
@@ -102,10 +103,10 @@ Four real verification commands, all run from the repository root:
 # 1) Python core (379 cases: 375 passed + 4 skipped; the 4 skipped need a real pi binary — test_real_pi)
 cd picore && .venv/bin/python -m pytest -p no:cacheprovider
 
-# 2) macOS client (93 cases)
+# 2) macOS client (125 cases)
 cd macos && swift test
 
-# 3) Web unit tests (10 files, 140 cases)
+# 3) Web unit tests (29 files, 437 cases)
 cd web && npm test
 
 # 4) Web end-to-end smoke (needs Chrome; prepend Homebrew on PATH to dodge the system node's hardened runtime)
@@ -119,7 +120,7 @@ Additional notes:
 - Acceptance probe: `picore/.venv/bin/python scripts/acceptance-probe.py --md 2>/dev/null` prints a quantitative report (environment snapshot, cold-start handshake latency, per-process RSS with N concurrent projects, and how readable the port-conflict error is). It turns the automatable items of `docs/HUMAN-ACCEPTANCE.md` into repeatable measurements. It drives `fake_pi`, so RSS reflects PiMac's wrapper overhead, not model inference.
 - Package `PiMac.app`: `bash deploy/make_app_bundle.sh` (assembly + `plutil -lint` + ad-hoc signing, printing the absolute path at the end); details in §5.3.
 - Individual smoke scenarios: `node scripts/e2e-smoke.mjs --only pair` / `--only reconnect` / `--only readonly` / `--only rw`; the working directory defaults to `${TMPDIR}/pimac-web-e2e`, artifacts to `${WORK}/artifacts`.
-- Last measured run (2026-12-31): pytest `432 passed, 4 skipped`; `swift test` `Executed 101 tests, 0 failures`; `vitest run` `373 passed (23 files)`; real-pi regression `3 passed, 1 skipped` (pi 1.10.0); `node scripts/check-arch.mjs --diff`, `check-baseline-growth.mjs`, `check-doc-refs.mjs`, `check-version.mjs`, `gen-protocol-fixtures.mjs --check`, `check-event-coverage.mjs` all green.
+- Last measured run (2027-01-01): pytest `440 passed, 4 skipped`; `swift test` `Executed 125 tests, 0 failures`; `vitest run` `437 passed (29 files)`; real-pi regression `3 passed, 1 skipped` (pi 1.10.0); `node scripts/check-arch.mjs --diff`, `check-baseline-growth.mjs`, `check-doc-refs.mjs`, `check-version.mjs`, `gen-protocol-fixtures.mjs --check`, `check-event-coverage.mjs` all green.
 
 ---
 
@@ -239,9 +240,9 @@ PiMac/
 │   └── Tests/PiMacKitTests/    DomainTests / KeychainStoreTests / ProtocolFixtureTests / UsageModelsTests / WorkflowModelsTests
 ├── web/                        React + Vite PWA
 │   ├── src/                    App.tsx / main.tsx / bridge/client.ts / components/ / lib/ (connection / http /
-│   │                           ledger / markdown / safeHref / usage) / hooks/useModel.ts / state/model.ts / protocol.ts / styles.css
+│   │                           ledger / markdown / safeHref / usage / trash) / hooks/useModel.ts / state/model.ts / protocol.ts / styles.css
 │   ├── tests/                  Composer / PermissionCard / connection / ledger / markdown / markdown.links /
-│   │                           protocol-fixture / safeHref / transcript / usage (+ setup.ts), 140 cases in total
+│   │                           protocol-fixture / safeHref / transcript / usage / UsageScreen / TrashScreen / trash (+ setup.ts), 437 cases in total
 │   ├── public/                 manifest.webmanifest / sw.js / icons/
 │   └── scripts/                e2e-smoke.mjs (Puppeteer) / coverage-baseline.mjs
 ├── protocol/bridge.schema.json Field-level protocol definition (67 $defs, 34 error codes)
