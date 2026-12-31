@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [0.8.1] — 2026-12-31
+
+- **GitHub Action 可强制门禁**：`action.yml` 新增 `fail-on-blocking` 输入（默认
+  `"false"`，保持只评论行为）。设为 `"true"` 时向 `codeerratum pr` 透传
+  `--fail-on-blocking`，阻断段非空则退出码 2、PR check 变红；通过环境变量传值，
+  避免把输入拼进 shell 源码。`docs/github-action.yml` 补了开启条件与退出码说明。
+- **架构依赖契约进 CI**：新增零依赖的 `scripts/check_arch.py`，用 AST 检查 4 条
+  可判定规则（基础层不依赖上层、数据层/领域层不依赖入口层、入口层之间不互相
+  导入），每条违例带规则 ID 与修法；CI 新增 `Architecture rules` 步骤。
+  目的是拦住 AI 生成代码里"语法正确但结构错位"的跨层 import。
+
 ## [0.8.0] — 2026-12-04
 
 - **Agent Skill 改为 MCP 优先**：`skills/codeerratum/SKILL.md` 的委派流程默认调用

@@ -30,6 +30,12 @@ inputs:
   rules:
     description: Optional path to a project-rules markdown file.
     default: ""
+  fail-on-blocking:
+    description: >-
+      Exit 2 when the blocking section is non-empty, so the PR check fails
+      instead of only commenting. "false" (default) keeps comment-only behavior.
+      Exit 2 means a gate hit, not a broken review run.
+    default: "false"
   github-token:
     description: Token used to post comments. Needs pull-requests:write.
     default: ${{ github.token }}
@@ -56,6 +62,7 @@ runs:
         CODEERRATUM_MODELS: ${{ inputs.models }}
         CODEERRATUM_MODE: ${{ inputs.mode }}
         GITHUB_TOKEN: ${{ inputs.github-token }}
+        CODEERRATUM_FAIL_ON_BLOCKING: ${{ inputs.fail-on-blocking }}
       run: |
         args=(--post --max-inline "${{ inputs.max-inline }}")
         # Empty means auto (CLI default); an explicit value is passed as-is,
@@ -68,5 +75,10 @@ runs:
         fi
         if [ -n "${{ inputs.rules }}" ]; then
           args+=(--rules "${{ inputs.rules }}")
+        fi
+        # Passed through env instead of interpolating into shell source so an
+        # input value can never be parsed as shell syntax.
+        if [ "$CODEERRATUM_FAIL_ON_BLOCKING" = "true" ]; then
+          args+=(--fail-on-blocking)
         fi
         codeerratum pr "${args[@]}"

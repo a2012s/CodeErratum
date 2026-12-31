@@ -22,7 +22,8 @@
 
 1. **版本号末位 +0.1**（0.6.2 → 0.6.3），同时改 `__init__.py` 与 `CHANGELOG.md` 顶部小节标题。
 2. **改完必须打包并替换桌面应用**：先把旧 `dist/` 移走，再 `.venv/bin/python packaging/build.py`；构建脚本内含 `--selftest`（必须过，包括 webview 后端导入）；然后跑 `packaging/install.sh`（**不要直接 `ditto` 到 `/Applications`**，见下）。用户按桌面应用使用，只改源码不算交付。
-3. **提交前跑全量测试 + ruff**：`ruff check .` 与 `ruff format --check .` 都要跑（CI 查的是**全仓库**，不只是 `src tests`——`.` 里还有 `packaging/`、`scripts/`、`demo/`）。当前基线是 **530 passed / 0 failed**，没有例外项。
+3. **提交前跑全量测试 + ruff + 架构契约**：`ruff check .`、`ruff format --check .`、`.venv/bin/python scripts/check_arch.py` 都要跑（CI 查的是**全仓库**，不只是 `src tests`——`.` 里还有 `packaging/`、`scripts/`、`demo/`）。当前基线是 **530 passed / 0 failed**，没有例外项。
+4. **跨层 import 由 `scripts/check_arch.py` 硬拦**：4 条契约见该文件顶部常量；违反时先改结构，不要以“只是临时引用”绕过，也不要放宽契约。
 
 ## CI（0.7.1 修好之后，run #47 起重新变绿）
 
@@ -83,6 +84,8 @@ zlib.error: Error -3 while decompressing data: incorrect header check
 | MCP 工具 | `mcp/server.py` |
 | 报告渲染 | `report/markdown.py` |
 | 解析健康度 | `providers/openai_compat.py` 的 `parse_stats`，由 orchestrator 汇总进 `comparison["parse"]` |
+| 架构依赖契约 | `scripts/check_arch.py`（CI 强制） |
+| GitHub Action 门禁开关 | `action.yml` 的 `fail-on-blocking` 输入，透传 `codeerratum pr --fail-on-blocking` |
 
 ## 测试入口
 

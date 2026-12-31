@@ -338,7 +338,8 @@ GITHUB_TOKEN=... codeerratum pr-collect --pr owner/repo#12
 在 Actions 里用仓库自带的 [`action.yml`](action.yml)，示例 workflow 见
 [`docs/github-action.yml`](docs/github-action.yml)。两个坑要提前知道：`fetch-depth: 0`
 是必须的（浅克隆看不到 merge base）；fork 的 PR 拿不到 secrets，示例里显式跳过，
-而不是让每个外部贡献都红一次。
+而不是让每个外部贡献都红一次。需要真正拦合并时设 `fail-on-blocking: true`
+（阻断段非空则退出码 2 让 PR check 变红）；默认只评论、不拦。
 
 ### 离线评测与规范建议
 

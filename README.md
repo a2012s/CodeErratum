@@ -326,6 +326,8 @@ In Actions, use the bundled [`action.yml`](action.yml); the example workflow is
 [`docs/github-action.yml`](docs/github-action.yml). Two things bite here: `fetch-depth: 0`
 is required (a shallow clone cannot see the merge base), and fork PRs have no secrets — the
 sample skips them explicitly rather than failing red on every outside contribution.
+Set `fail-on-blocking: true` to make the check fail (exit 2) when the blocking
+section is non-empty; the default is comment-only.
 
 #### Evidence gate (opt-in)
 
