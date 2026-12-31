@@ -8,6 +8,11 @@
 
 ### 新增
 
+- **第五批 · Web 端会话回收站面板（补齐三端入口）**
+  - 新增 `web/src/lib/trash.ts`（回收站类型与派生文案：字节/时间格式化、超限原因、清理预览/完成摘要、确认文案）、`web/src/components/TrashScreen.tsx`（统计与限额、超限提示、条目列表、预览结果、清理结果、内联二次确认面板）、顶栏 🗑 按钮与 `AppState` 动作（`openTrash` / `loadTrash` / `previewTrashCollect` / `collectTrash`）。
+  - 授权链与 macOS 对齐：`预览清理`（`dryRun=true`，不改磁盘）→ 确认框 → `确认清理`（`dryRun=false`）；没有带可删条目的预览时按钮禁用且状态层拒发请求；只读模式拒绝；真删后重拉列表并落结果；预览失败清预览、真删失败保留预览。
+  - 测试：新增 `web/tests/TrashScreen.test.tsx`（13 例）、`web/tests/model.trash.test.ts`（9 例）、`web/tests/trash.test.ts`（12 例）；覆盖率水位抬高到语句 / 行 82.64%、分支 82.45%、函数 85.42%。
+
 - **第四批 · 用量汇总页 / Git 分支切换与提交历史（三端）**
   - **用量汇总**：新增 `picore/picore/usage.py` 只读聚合会话 jsonl 的 assistant `usage`（按本地时区归日，缓存命中率 `cacheRead / (input + cacheRead)`，分母 0 记 `null`，缺时间戳计入 `skipped`），不另建存储；新增 `GET /api/usage/summary?days=`（1–365，默认 30）与 `GET /api/usage/export?days=&format=csv|json`（附件名 `pimac-usage-<endDate>.<fmt>`）；Web 顶栏新增用量按钮与全屏面板（7/30/90 天切换、今日/区间合计/缓存命中率三卡、按模型、按日柱图、导出 CSV/JSON），macOS 新增「用量汇总」窗口（⌘⇧U，导出走 `NSSavePanel`）。
   - **Git 分支与历史**：`workspace.py` 新增 `git_branches` / `git_log` / `git_checkout`（`check-ref-format --branch` 校验并拒绝 `-` 开头，`git switch [-c]`，工作区有未提交改动含未跟踪时返回 409 `GIT_WORKTREE_DIRTY` 且当前分支不变，成功后记审计 `git.checkout`）；新增 `GET /api/git/branches`、`GET /api/git/log`、`POST /api/git/checkout`；Web 改动页签顶部显示当前分支，新增「历史」页签（分支列表、切换、新建并切换、提交历史）；macOS `ChangesView` 增加分支菜单、新建分支弹层与提交历史区。
