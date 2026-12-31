@@ -500,6 +500,151 @@ class WorkspaceService:
         )
         return {"projectId": project_id, "path": rel, "action": "restored"}
 
+    # ---- 分支与提交历史（只切已有本地分支 / 可选新建；脏工作区拒绝切换）----
+    def _head_info(self, project: Project) -> tuple[str | None, bool]:
+        """返回 ``(当前分支名或 None, 是否 detached)``；空仓库（unborn）也返回分支名。"""
+        branch = self._git(project, ["symbolic-ref", "--quiet", "--short", "HEAD"])
+        if branch.returncode == 0:
+            return branch.stdout.strip() or None, False
+        if self._git(project, ["rev-parse", "--verify", "HEAD"]).returncode == 0:
+            return None, True
+        return None, False
+
+    def _dirty_paths(self, project: Project) -> list[str]:
+        """工作区未提交改动（含未跟踪文件）的路径列表；读不到状态时直接报错而不是当作干净。"""
+        result = self._git(project, ["status", "--porcelain"])
+        if result.returncode != 0:
+            raise PimacError(ErrorCode.INTERNAL_ERROR, f"无法读取工作区状态：{result.stderr.strip()[:300]}")
+        paths: list[str] = []
+        for line in result.stdout.splitlines():
+            if not line.strip():
+                continue
+            entry = line[3:].strip()
+            if " -> " in entry:
+                entry = entry.split(" -> ", 1)[1]
+            paths.append(entry.strip().strip('"'))
+        return paths
+
+    def git_branches(self, project_id: str) -> dict[str, Any]:
+        """本地分支列表 + 当前分支（detached 时 ``current`` 为 None、``detached`` 为 True）。"""
+        project = self._require_git(project_id)
+        current, detached = self._head_info(project)
+        head_result = self._git(project, ["rev-parse", "--short", "HEAD"])
+        head = head_result.stdout.strip() if head_result.returncode == 0 else None
+        listing = self._git(
+            project,
+            ["for-each-ref", "--format=%(refname:short)%09%(upstream:short)%09%(objectname:short)", "refs/heads"],
+        )
+        branches: list[dict[str, Any]] = []
+        for line in listing.stdout.splitlines():
+            parts = line.split("\t")
+            if not parts or not parts[0]:
+                continue
+            branches.append(
+                {
+                    "name": parts[0],
+                    "current": parts[0] == current,
+                    "upstream": parts[1] if len(parts) > 1 and parts[1] else None,
+                    "head": parts[2] if len(parts) > 2 and parts[2] else None,
+                }
+            )
+        branches.sort(key=lambda item: (not item["current"], item["name"]))
+        return {
+            "projectId": project_id,
+            "current": current,
+            "detached": detached,
+            "head": head,
+            "branches": branches,
+        }
+
+    def git_log(self, project_id: str, limit: int = 20) -> dict[str, Any]:
+        """当前 HEAD 的提交历史（最多 ``limit`` 条，上限 200）；空仓库返回空列表。"""
+        project = self._require_git(project_id)
+        limit = max(1, min(int(limit), 200))
+        current, detached = self._head_info(project)
+        if self._git(project, ["rev-parse", "--verify", "HEAD"]).returncode != 0:
+            return {"projectId": project_id, "current": current, "detached": detached, "head": None, "commits": []}
+        result = self._git(
+            project,
+            ["log", f"-n{limit}", "--format=%H%x1f%h%x1f%an%x1f%aI%x1f%s", "HEAD"],
+        )
+        if result.returncode != 0:
+            raise PimacError(ErrorCode.INTERNAL_ERROR, f"读取提交历史失败：{result.stderr.strip()[:300]}")
+        commits: list[dict[str, str]] = []
+        for line in result.stdout.splitlines():
+            parts = line.split("\x1f", 4)
+            if len(parts) < 5:
+                continue
+            commits.append(
+                {
+                    "sha": parts[0],
+                    "shortSha": parts[1],
+                    "author": parts[2],
+                    "date": parts[3],
+                    "subject": parts[4],
+                }
+            )
+        return {
+            "projectId": project_id,
+            "current": current,
+            "detached": detached,
+            "head": commits[0]["shortSha"] if commits else None,
+            "commits": commits,
+        }
+
+    def git_checkout(self, project_id: str, branch: str, *, create: bool = False, actor: str = "mac") -> dict[str, Any]:
+        """切换本地分支（``create=True`` 新建并切换）。
+
+        工作区有任何未提交改动（**含未跟踪文件**）时一律拒绝（``GIT_WORKTREE_DIRTY``）：
+        切分支会把改动带进另一条历史，或与目标分支冲突后半途失败；先让用户把改动
+        提交或还原干净再切，失败时的状态才可预期。
+        """
+        project = self._require_git(project_id)
+        name = (branch or "").strip()
+        if not name or len(name) > 100 or name.startswith("-"):
+            raise PimacError(ErrorCode.BAD_REQUEST, "分支名不合法。", details={"branch": (branch or "")[:100]})
+        checked = self._git(project, ["check-ref-format", "--branch", name])
+        if checked.returncode != 0 or checked.stdout.strip() != name:
+            raise PimacError(ErrorCode.BAD_REQUEST, "分支名不合法。", details={"branch": name[:100]})
+        exists = self._git(project, ["show-ref", "--verify", "--quiet", f"refs/heads/{name}"]).returncode == 0
+        if create and exists:
+            raise PimacError(ErrorCode.BAD_REQUEST, f"分支已存在：{name}", details={"branch": name, "reason": "exists"})
+        if not create and not exists:
+            raise PimacError(
+                ErrorCode.BAD_REQUEST, f"分支不存在：{name}", details={"branch": name, "reason": "not_found"}
+            )
+        dirty = self._dirty_paths(project)
+        if dirty:
+            raise PimacError(
+                ErrorCode.GIT_WORKTREE_DIRTY,
+                f"工作区有 {len(dirty)} 处未提交改动，已拒绝切换分支；请先提交或还原。",
+                details={"branch": name, "count": len(dirty), "paths": dirty[:20]},
+            )
+        previous, _ = self._head_info(project)
+        args = ["switch", "-c", name] if create else ["switch", name]
+        result = self._git(project, args, actor=actor)
+        if result.returncode != 0:
+            stderr = result.stderr.strip()
+            if "would be overwritten" in stderr:
+                raise PimacError(
+                    ErrorCode.GIT_WORKTREE_DIRTY,
+                    "切换分支会覆盖工作区文件，已拒绝。",
+                    details={"branch": name},
+                )
+            raise PimacError(ErrorCode.INTERNAL_ERROR, f"切换分支失败：{stderr[:300]}")
+        self._audit.record(
+            actor=actor,
+            action="git.checkout",
+            argv=["git", *args],
+            project=project_id,
+            result="ok",
+            detail={"branch": name, "previous": previous, "created": create},
+        )
+        payload = self.git_branches(project_id)
+        payload["previous"] = previous
+        payload["created"] = create
+        return payload
+
     def reveal(self, project_id: str, path: str, *, open_file: bool = False, actor: str = "mac") -> dict[str, Any]:
         """在系统文件管理器里定位文件（``open_file=True`` 用默认程序打开）。"""
         project = self.get(project_id)

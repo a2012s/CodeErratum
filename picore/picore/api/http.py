@@ -7,12 +7,14 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Body, Depends, Request, Response
 from pydantic import BaseModel, Field
 
+from .. import usage as usage_agg
 from ..config import PROTOCOL_VERSION, SERVER_VERSION
 from ..errors import ErrorCode, PimacError
 from ..paths import resolve_export_path
@@ -132,6 +134,13 @@ class GitCommitBody(BaseModel):
 class GitRevertBody(BaseModel):
     projectId: str
     path: str = Field(min_length=1)
+
+
+class GitCheckoutBody(BaseModel):
+    projectId: str
+    branch: str = Field(min_length=1, max_length=100)
+    #: True = 新建并切换（``git switch -c``）；False 只能切已有本地分支。
+    create: bool = False
 
 
 class FsRevealBody(BaseModel):
@@ -597,6 +606,57 @@ def create_http_router(engine) -> APIRouter:
     def git_revert(body: GitRevertBody, context: AuthContext = Depends(auth)) -> dict[str, Any]:
         require_writable(context)
         return engine.workspace.git_revert(body.projectId, body.path, actor=context.device_kind or "mac")
+
+    @router.get("/git/branches")
+    def git_branches(projectId: str, context: AuthContext = Depends(auth)) -> dict[str, Any]:
+        return engine.workspace.git_branches(projectId)
+
+    @router.get("/git/log")
+    def git_log(projectId: str, limit: int = 20, context: AuthContext = Depends(auth)) -> dict[str, Any]:
+        return engine.workspace.git_log(projectId, limit=limit)
+
+    @router.post("/git/checkout")
+    def git_checkout(body: GitCheckoutBody, context: AuthContext = Depends(auth)) -> dict[str, Any]:
+        """切换分支：工作区有未提交改动（含未跟踪文件）时拒绝（``GIT_WORKTREE_DIRTY``）。"""
+        require_writable(context)
+        return engine.workspace.git_checkout(
+            body.projectId,
+            body.branch,
+            create=body.create,
+            actor=context.device_kind or "mac",
+        )
+
+    # ---- 用量汇总（会话文件账本，只读）----------------------------------
+    @router.get("/usage/summary")
+    def usage_summary(days: int = usage_agg.DEFAULT_DAYS, context: AuthContext = Depends(auth)) -> dict[str, Any]:
+        return usage_agg.summarize_usage(engine.sessions.root, days=days)
+
+    @router.get("/usage/export")
+    def usage_export(
+        days: int = usage_agg.DEFAULT_DAYS,
+        format: str = "json",
+        context: AuthContext = Depends(auth),
+    ) -> Response:
+        """导出用量：``csv`` = 按日明细表，``json`` = 与 summary 同构的完整快照。"""
+        if format not in ("csv", "json"):
+            raise PimacError(ErrorCode.BAD_REQUEST, "format 只能是 csv 或 json。", details={"format": format})
+        summary = usage_agg.summarize_usage(engine.sessions.root, days=days)
+        if format == "csv":
+            content = usage_agg.usage_csv(summary)
+            media_type = "text/csv; charset=utf-8"
+        else:
+            content = json.dumps(summary, ensure_ascii=False, indent=2)
+            media_type = "application/json; charset=utf-8"
+        filename = f"pimac-usage-{summary['endDate']}.{format}"
+        return Response(
+            content=content,
+            media_type=media_type,
+            headers={
+                "Content-Disposition": f'attachment; filename="{filename}"',
+                "X-Content-Type-Options": "nosniff",
+                "Cache-Control": "no-store",
+            },
+        )
 
     # ---- 轮次检查点 -----------------------------------------------------
     @router.get("/checkpoints")

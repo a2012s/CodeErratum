@@ -147,6 +147,11 @@ def _iter_session_files(root: Path) -> Iterable[Path]:
                 yield Path(dirpath) / name
 
 
+def iter_session_files(root: Path) -> Iterable[Path]:
+    """公开入口：跨模块（用量聚合）复用同一套遍历口径（跳过 _trash / 不跟符号链接）。"""
+    return _iter_session_files(root)
+
+
 def _count_lines(path: Path) -> int:
     count = 0
     try:
