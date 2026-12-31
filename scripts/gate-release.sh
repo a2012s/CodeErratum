@@ -103,7 +103,10 @@ if [ "$SKIP_BUNDLE" -eq 1 ]; then
   echo "== 打包自检 =="
   echo "SKIP（--skip-bundle）"
 else
-  step "打包自检（ad-hoc 签名）" bash deploy/make_app_bundle.sh
+  # 必须显式传 --version：make_app_bundle.sh 默认会把 __init__.py 的 patch +1 写回源文件
+  # （它的正常用法是"打一次包就是一次发版"）。在发版门禁里那么做，等于刚校验完版本一致性
+  # 就把版本改脏了——门禁通过、但源文件的版本已经不是被校验的那个。
+  step "打包自检（ad-hoc 签名）" bash deploy/make_app_bundle.sh --version "$VERSION"
 fi
 
 echo
