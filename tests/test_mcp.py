@@ -54,6 +54,9 @@ def test_tools_list_exposes_every_tool_with_a_schema():
         "reconcile_report",
         "get_stats",
         "check_docs_drift",
+        "regress_accepted",
+        "record_escape",
+        "close_escape",
     ]
     for tool in TOOLS:
         assert tool["inputSchema"]["type"] == "object"
@@ -429,6 +432,85 @@ def test_get_stats_returns_the_feedback_summary(repo):
     assert payload["findings_total"] == 1
     assert "acceptance_rate" in payload
     assert "dropped_by_reason" in payload
+
+
+def test_regress_accepted_previews_then_writes_idempotently(repo):
+    store, finding_id = _seed_finding(repo)
+    store.set_status(finding_id, "accepted")
+
+    preview = call(
+        "tools/call",
+        {"name": "regress_accepted", "arguments": {"repo": str(repo)}},
+    )["result"]
+    assert preview["isError"] is False
+    data = json.loads(preview["content"][0]["text"])
+    assert data["mode"] == "preview"
+    assert data["accepted"] == 1
+
+    args = {"repo": str(repo), "write": True, "tests_dir": "tests/regressions"}
+    first = call("tools/call", {"name": "regress_accepted", "arguments": args})["result"]
+    second = call("tools/call", {"name": "regress_accepted", "arguments": args})["result"]
+    assert first["isError"] is False
+    payload = json.loads(first["content"][0]["text"])
+    assert payload["cards"]["added"] == 1
+    again = json.loads(second["content"][0]["text"])
+    assert again["cards"]["added"] == 0
+    assert again["cards"]["existing"] == 1
+    assert list((repo / "tests" / "regressions").glob("test_regression_*.py"))
+
+
+def test_record_escape_then_close_and_stats(repo):
+    store, finding_id = _seed_finding(repo)
+    store.set_status(finding_id, "accepted")
+
+    recorded = call(
+        "tools/call",
+        {
+            "name": "record_escape",
+            "arguments": {"repo": str(repo), "finding": finding_id, "source": "prod"},
+        },
+    )["result"]
+    assert recorded["isError"] is False
+    data = json.loads(recorded["content"][0]["text"])
+    assert data["finding_id"] == finding_id
+    assert data["claim"]
+
+    closed = call(
+        "tools/call",
+        {
+            "name": "close_escape",
+            "arguments": {
+                "repo": str(repo),
+                "defect_id": data["id"],
+                "regression": "tests/regressions/test_regression_x.py",
+            },
+        },
+    )["result"]
+    assert closed["isError"] is False
+    closed_data = json.loads(closed["content"][0]["text"])
+    assert closed_data["closed"] is True
+
+    stats = call("tools/call", {"name": "get_stats", "arguments": {"repo": str(repo)}})["result"]
+    s = json.loads(stats["content"][0]["text"])
+    assert s["escaped_total"] == 1
+    assert s["escaped_unclosed"] == 0
+    assert s["escape_rate"] == 0.5  # 1 escaped / (1 accepted + 1 escaped)
+
+
+def test_record_escape_without_claim_or_finding_is_an_error(repo):
+    result = call(
+        "tools/call",
+        {"name": "record_escape", "arguments": {"repo": str(repo)}},
+    )["result"]
+    assert result["isError"] is True
+
+
+def test_close_escape_requires_a_closure(repo):
+    result = call(
+        "tools/call",
+        {"name": "close_escape", "arguments": {"repo": str(repo), "defect_id": "abc123"}},
+    )["result"]
+    assert result["isError"] is True
 
 
 def test_review_diff_returns_the_work_order(model_env):

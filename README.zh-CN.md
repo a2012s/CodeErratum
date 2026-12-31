@@ -410,7 +410,7 @@ codeerratum docs --check --strict  # CI 闸门：公开签名变了就 exit 1
 做审查——不需要 CodeErratum 的 API key，也不需要配置文件。把目录拷进 agent 的 skill 目录
 （Claude Code 的 `.claude/skills/`、Codex 的 `~/.codex/skills/`、Cursor 等），或者直接让
 agent 读这个文件。Skill 优先调用 MCP 工具 `delegate_prepare` / `delegate_commit`
-（stdio 服务，10 个工具）；没有 MCP 的客户端才退回 CLI。
+（stdio 服务，13 个工具）；没有 MCP 的客户端才退回 CLI。
 
 委派工具为每个审查单元返回一段自包含 prompt 加上封闭的 `LLMReview` schema。
 宿主 agent 用自己的模型作答；commit 拿 diff 版本逐条校验锚点、把不合格的连同原因丢掉，
@@ -430,12 +430,15 @@ MCP 响应动态上限约 45K）会静默截断成坏 JSON；3 个单元约 32K 
 codeerratum mcp --repo /path/to/repo
 ```
 
-stdio 上的 JSON-RPC，暴露十个工具：`delegate_prepare` / `delegate_commit` / `review_diff` /
+stdio 上的 JSON-RPC，暴露十三个工具：`delegate_prepare` / `delegate_commit` / `review_diff` /
 `list_runs` / `get_finding` / `accept_finding` / `reject_finding` / `reconcile_report` /
-`get_stats` / `check_docs_drift`。注册成 stdio server，agent 就能在交活之前先审一遍自己的输出，
+`get_stats` / `check_docs_drift` / `regress_accepted` / `record_escape` / `close_escape`。
+注册成 stdio server，agent 就能在交活之前先审一遍自己的输出，
 修完后回填 accepted/rejected，再读取采纳率与模型画像，不用切终端、不用复制粘贴。
 `accept_finding` / `reject_finding` 幂等；`reject_finding` 必须带原因；
 `reconcile_report` 默认读取仓库根的 `erratumReview.md`，并支持 `dry_run`。
+`regress_accepted` / `record_escape` / `close_escape` 把真 bug 回流与逃逸缺陷闭环也搬进了
+MCP：agent 不用退出到终端就能把确认的缺陷固化成回归用例与候选规则。
 
 ```json
 {

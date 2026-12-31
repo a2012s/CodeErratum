@@ -261,8 +261,11 @@ TOOLS: list[dict] = [
     {
         "name": "get_stats",
         "description": (
-            "Read acceptance rate, per-category counts, per-model assertions and "
-            "machine-drop reasons for this repository."
+            "Read acceptance rate with its Wilson 95% CI, escape defect rate "
+            "(escaped / known true defects, also with CI and unclosed count), "
+            "per-category counts, per-model assertions and machine-drop reasons "
+            "for this repository. Rates backed by fewer than 30 samples are "
+            "placeholders, not conclusions."
         ),
         "inputSchema": {
             "type": "object",
@@ -282,6 +285,107 @@ TOOLS: list[dict] = [
             "properties": {
                 "repo": {"type": "string", "description": "Absolute path to the repository."}
             },
+        },
+    },
+    {
+        "name": "regress_accepted",
+        "description": (
+            "Close the true-bug loop: turn human-accepted findings into append-only, "
+            "idempotent regression cards (.codeerratum/regressions.md), optional "
+            "pytest.skip skeletons and candidate house rules for repeated "
+            "(directory, category) patterns. Preview by default; pass write, "
+            "tests_dir or append_rules to modify files."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "repo": {"type": "string", "description": "Absolute path to the repository."},
+                "write": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "Append regression cards to .codeerratum/regressions.md.",
+                },
+                "tests_dir": {
+                    "type": "string",
+                    "description": (
+                        "Also write one pytest.skip skeleton per case into this "
+                        "directory; relative paths resolve against the repository. "
+                        "Existing files are never overwritten."
+                    ),
+                },
+                "append_rules": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": (
+                        "Append candidate house rules for patterns confirmed at least "
+                        "min_count times to .codeerratum/rules.md."
+                    ),
+                },
+                "min_count": {
+                    "type": "integer",
+                    "minimum": 2,
+                    "default": 2,
+                    "description": "Confirmations needed before a pattern becomes a rule.",
+                },
+            },
+        },
+    },
+    {
+        "name": "record_escape",
+        "description": (
+            "Record a real defect that escaped review and reached prod/test/user, "
+            "optionally linked to an existing finding id. Track it until "
+            "close_escape attaches the new rule or regression case."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "repo": {"type": "string", "description": "Absolute path to the repository."},
+                "claim": {
+                    "type": "string",
+                    "description": "What went wrong. Required unless finding is given.",
+                },
+                "finding": {
+                    "type": "string",
+                    "description": (
+                        "Optional finding id or unique prefix to link; claim, file and "
+                        "category are inherited when omitted."
+                    ),
+                },
+                "source": {
+                    "type": "string",
+                    "enum": ["prod", "test", "user"],
+                    "default": "prod",
+                },
+                "file": {"type": "string", "description": "Related file path."},
+                "category": {"type": "string", "description": "Defect category."},
+                "rule": {"type": "string", "description": "Existing rule path already added."},
+                "regression": {
+                    "type": "string",
+                    "description": "Existing regression case path already added.",
+                },
+            },
+        },
+    },
+    {
+        "name": "close_escape",
+        "description": (
+            "Attach the new rule and/or regression case that closes an escaped defect. "
+            "Pass at least one of rule or regression; omitted fields keep their "
+            "previous value."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "repo": {"type": "string", "description": "Absolute path to the repository."},
+                "defect_id": {"type": "string", "description": "Escape defect id."},
+                "rule": {"type": "string", "description": "New rule or rule file path."},
+                "regression": {
+                    "type": "string",
+                    "description": "New regression case file path.",
+                },
+            },
+            "required": ["defect_id"],
         },
     },
 ]
@@ -508,6 +612,164 @@ def _tool_check_docs_drift(args: dict) -> dict:
     return _text(json.dumps(payload, ensure_ascii=False, indent=2))
 
 
+def _tool_regress_accepted(args: dict) -> dict:
+    from ..pipeline import HOUSE_RULES_FILE
+    from ..regress import (
+        REGRESSIONS_FILE,
+        append_accepted_rules,
+        append_cases,
+        build_accepted_rules,
+        render_case,
+        write_test_skeletons,
+    )
+    from ..review import MAX_HOUSE_RULES_CHARS
+
+    root = _root(args)
+    rows = store_for(root).accepted_rows()
+    if not rows:
+        return _text("暂无已采纳 finding。先用 accept_finding 或 reject_finding 确认真 bug。")
+
+    write = _as_bool(args.get("write"), False)
+    tests_dir = str(args.get("tests_dir") or "").strip()
+    append_rules_flag = _as_bool(args.get("append_rules"), False)
+    min_count = _as_int(args.get("min_count"), 2, minimum=2, maximum=100)
+
+    if not (write or tests_dir or append_rules_flag):
+        cards = [render_case(row) for row in rows[:5]]
+        return _text(
+            json.dumps(
+                {
+                    "mode": "preview",
+                    "accepted": len(rows),
+                    "shown": len(cards),
+                    "cards": cards,
+                    "hint": (
+                        "Call again with write=true, tests_dir and/or "
+                        "append_rules=true to modify files."
+                    ),
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+
+    payload: dict[str, Any] = {"mode": "write", "accepted": len(rows)}
+    if write:
+        path = root / REGRESSIONS_FILE
+        try:
+            added, dup = append_cases(path, rows)
+        except OSError as exc:
+            return _error(f"无法写入 {path}: {exc}")
+        payload["cards"] = {"added": added, "existing": dup, "path": str(path)}
+
+    if tests_dir:
+        target = Path(tests_dir)
+        if not target.is_absolute():
+            target = root / target
+        try:
+            added, skipped = write_test_skeletons(target, rows)
+        except OSError as exc:
+            return _error(f"无法写入 {target}: {exc}")
+        payload["tests"] = {"added": added, "skipped": skipped, "path": str(target)}
+
+    if append_rules_flag:
+        suggestions = build_accepted_rules(rows, min_count=min_count)
+        if not suggestions:
+            payload["rules"] = {
+                "added": 0,
+                "threshold": min_count,
+                "note": "暂无达到阈值的确认模式",
+            }
+        else:
+            path = root / HOUSE_RULES_FILE
+            try:
+                added, overflow = append_accepted_rules(path, [s["rule"] for s in suggestions])
+            except OSError as exc:
+                return _error(f"无法写入 {path}: {exc}")
+            if overflow:
+                payload["rules"] = {"added": 0, "overflow": overflow}
+                return _error(
+                    json.dumps(
+                        payload
+                        | {
+                            "error": (
+                                f"{HOUSE_RULES_FILE} 追加后会超出 "
+                                f"{MAX_HOUSE_RULES_CHARS} 字符上限约 {overflow} 字；"
+                                "未写入，请先精简旧规范。"
+                            )
+                        },
+                        ensure_ascii=False,
+                    )
+                )
+            payload["rules"] = {"added": added, "path": str(path)}
+    return _text(json.dumps(payload, ensure_ascii=False, indent=2))
+
+
+def _tool_record_escape(args: dict) -> dict:
+    source = str(args.get("source") or "prod").strip().lower()
+    if source not in {"prod", "test", "user"}:
+        return _error("source 只能是 prod / test / user")
+
+    store = store_for(_root(args))
+    claim = str(args.get("claim") or "").strip()
+    file = str(args.get("file") or "").strip()
+    category = str(args.get("category") or "").strip()
+    finding_raw = str(args.get("finding") or "").strip()
+    finding_id: str | None = None
+    warning: str | None = None
+    if finding_raw:
+        row, problem = _resolve_finding(store, finding_raw)
+        if problem:
+            return _error(problem)
+        finding_id = row["id"]
+        claim = claim or str(row.get("claim") or "")
+        file = file or str(row.get("file") or "")
+        category = category or str(row.get("category") or "")
+        if row.get("status") != "accepted":
+            warning = "关联 finding 尚未 accepted；仍按真缺陷登记。"
+
+    if not claim:
+        return _error("claim is required: pass claim or an existing finding id")
+
+    defect_id = store.add_escaped_defect(
+        claim=claim,
+        source=source,
+        file=file,
+        category=category,
+        finding_id=finding_id,
+        rule=str(args.get("rule") or "").strip() or None,
+        regression=str(args.get("regression") or "").strip() or None,
+    )
+    payload: dict[str, Any] = {
+        "id": defect_id,
+        "source": source,
+        "claim": claim,
+        "finding_id": finding_id,
+        "file": file,
+        "category": category,
+    }
+    if warning:
+        payload["warning"] = warning
+    return _text(json.dumps(payload, ensure_ascii=False, indent=2))
+
+
+def _tool_close_escape(args: dict) -> dict:
+    defect_id = str(args.get("defect_id") or "").strip()
+    if not defect_id:
+        return _error("defect_id is required")
+    rule = str(args.get("rule") or "").strip()
+    regression = str(args.get("regression") or "").strip()
+    if not rule and not regression:
+        return _error("至少提供 rule 或 regression 之一")
+    store = store_for(_root(args))
+    if not store.link_escape_closure(defect_id, rule or None, regression or None):
+        return _error(f"找不到逃逸缺陷 {defect_id}")
+    row = next((d for d in store.escaped_defects() if d["id"] == defect_id), None)
+    payload = dict(row) if row else {"id": defect_id}
+    payload["closed"] = bool(payload.get("rule") or payload.get("regression"))
+    return _text(json.dumps(payload, ensure_ascii=False, indent=2))
+
+
 def _tool_delegate_prepare(args: dict) -> dict:
     try:
         prepared = prepare_review(
@@ -569,6 +831,9 @@ _HANDLERS = {
     "reconcile_report": _tool_reconcile_report,
     "get_stats": _tool_get_stats,
     "check_docs_drift": _tool_check_docs_drift,
+    "regress_accepted": _tool_regress_accepted,
+    "record_escape": _tool_record_escape,
+    "close_escape": _tool_close_escape,
 }
 
 

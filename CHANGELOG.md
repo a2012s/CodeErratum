@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [0.8.3] — 2026-12-31
+
+- **MCP 补齐反馈闭环三个工具**：新增 `regress_accepted`（把 accepted finding 预览/写成
+  回归卡片、pytest 骨架与候选规则）、`record_escape`（登记逃逸缺陷，可关联 finding）、
+  `close_escape`（关联规则/回归用例闭合）。此前 Agent Skill 已是 MCP 优先，但
+  `regress` / `escape` / `escape-close` 只有 CLI，agent 在宿主里跑完整闭环必须退出到
+  终端。
+- `get_stats` 描述更新为包含 Wilson 95% CI 的采纳率与逃逸缺陷率，并提示样本少于 30
+  时比率只是占位。
+- README 中英与 Agent Skill 同步为 13 个 MCP 工具；Skill 增加 "Closing the loop" 一节。
+
 ## [0.8.2] — 2026-12-31
 
 - **真 bug 回流闭环**：新增 `codeerratum regress`，从 `accepted` 裁决生成可追溯的

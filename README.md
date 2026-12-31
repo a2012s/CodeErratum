@@ -429,7 +429,7 @@ because a check that fires on every refactor is a check nobody keeps switched on
 review with **its own model** — no CodeErratum API key, no config file. Copy the
 folder into your agent's skill directory (Claude Code `.claude/skills/`, Codex
 `~/.codex/skills/`, Cursor, etc.), or point the agent at the file. It prefers the
-MCP tools `delegate_prepare` / `delegate_commit` (stdio server, 10 tools); the CLI
+MCP tools `delegate_prepare` / `delegate_commit` (stdio server, 13 tools); the CLI
 is a fallback for clients without MCP.
 
 The delegate tools return one self-contained prompt per review unit plus the
@@ -452,7 +452,8 @@ codeerratum mcp --repo /path/to/repo
 
 JSON-RPC over stdio. Tools: `delegate_prepare`, `delegate_commit`, `review_diff`,
 `list_runs`, `get_finding`, `accept_finding`, `reject_finding`,
-`reconcile_report`, `get_stats`, `check_docs_drift`. Register it as a stdio server
+`reconcile_report`, `get_stats`, `check_docs_drift`, `regress_accepted`,
+`record_escape`, `close_escape`. Register it as a stdio server
 and the agent can review its own output before handing it back — no shell
 round-trip, no copy-paste:
 

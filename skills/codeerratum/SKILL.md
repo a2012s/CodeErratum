@@ -4,11 +4,11 @@ description: >-
   Review code changes with CodeErratum and produce an executable erratum work order. Use when the user asks for a code review, wants findings before merging, asks what is wrong with a diff, or wants to review their own generated code. Two modes: zero-config delegation (you are the reviewer, no API key needed) and native mode (CodeErratum calls its configured provider). Prefer delegation when no CodeErratum config exists or the user has no separate endpoint.
 license: MIT
 compatibility: >-
-  Preferred: the `codeerratum` MCP server registered in this client (stdio, 10 tools). Fallback: the `codeerratum` CLI on PATH (`uv tool install git+https://github.com/a2012s/CodeErratum@v0.8.0`, or the bundled desktop app). Delegation mode needs no API key; native mode needs a CodeErratum model config.
+  Preferred: the `codeerratum` MCP server registered in this client (stdio, 13 tools). Fallback: the `codeerratum` CLI on PATH (`uv tool install git+https://github.com/a2012s/CodeErratum@v0.8.0`, or the bundled desktop app). Delegation mode needs no API key; native mode needs a CodeErratum model config.
 metadata:
   author: CodeErratum
   homepage: https://github.com/a2012s/CodeErratum
-  version: "0.8.0"
+  version: "0.8.3"
 ---
 
 # CodeErratum
@@ -160,3 +160,21 @@ into blocking work items even when no model mentioned them.
 
 Do not silently rewrite the work order. If you disagree with a finding, record a
 reject verdict with a reason — that is data, not noise.
+
+## Closing the loop
+
+When the user confirms a finding is real, feed it back instead of stopping at the
+verdict:
+
+- `accept_finding` / `reject_finding` (or `reconcile_report`) — record the verdict.
+- `regress_accepted` — preview accepted findings as regression cards; pass
+  `write: true`, `tests_dir` and/or `append_rules: true` to write append-only,
+  idempotent cards under `.codeerratum/regressions.md`, `pytest.skip` skeletons
+  and candidate house rules. Skeletons never overwrite existing files.
+- `record_escape` — record a defect that escaped review to prod/test/user,
+  optionally linked to a finding id.
+- `close_escape` — attach the new rule and/or regression case that closes it.
+- `get_stats` — acceptance rate and escape defect rate with Wilson 95% CI;
+  below 30 samples the rates are placeholders, say so.
+
+Always pass `repo` explicitly to these tools too.
