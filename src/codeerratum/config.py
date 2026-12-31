@@ -6,6 +6,7 @@ Backward compatible: the original three variables still define the single
   CODEERRATUM_MODELS  JSON array of {model_id, base_url, api_key?, family?, ...}
   CODEERRATUM_MODE    quick | dual | committee   (default: quick)
   CODEERRATUM_FALSIFY_SCOPE  off | high_risk | all   (default: high_risk)
+  CODEERRATUM_CONTEXT_DEPTH  off | callees | full   (default: off)
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ class Config:
     registry: ModelRegistry
     mode: Mode = "quick"
     falsify_scope: str = "high_risk"
+    context_depth: str = "off"
 
     @classmethod
     def from_env(cls) -> Config:
@@ -33,6 +35,7 @@ class Config:
         models_raw = os.environ.get("CODEERRATUM_MODELS", "").strip()
         mode = os.environ.get("CODEERRATUM_MODE", "quick").strip().lower()
         falsify_scope = os.environ.get("CODEERRATUM_FALSIFY_SCOPE", "high_risk").strip().lower()
+        context_depth = os.environ.get("CODEERRATUM_CONTEXT_DEPTH", "off").strip().lower()
 
         if mode not in ("quick", "dual", "committee"):
             raise ValueError(
@@ -42,6 +45,11 @@ class Config:
             raise ValueError(
                 f"Invalid CODEERRATUM_FALSIFY_SCOPE={falsify_scope!r}; "
                 "choose from off, high_risk, all"
+            )
+        if context_depth not in ("off", "callees", "full"):
+            raise ValueError(
+                f"Invalid CODEERRATUM_CONTEXT_DEPTH={context_depth!r}; "
+                "choose from off, callees, full"
             )
 
         if models_raw:
@@ -59,6 +67,7 @@ class Config:
                 registry=registry,
                 mode=mode,  # type: ignore[arg-type]
                 falsify_scope=falsify_scope,
+                context_depth=context_depth,
             )
 
         # Legacy single-model path.
@@ -86,4 +95,5 @@ class Config:
             registry=registry,
             mode=mode,  # type: ignore[arg-type]
             falsify_scope=falsify_scope,
+            context_depth=context_depth,
         )

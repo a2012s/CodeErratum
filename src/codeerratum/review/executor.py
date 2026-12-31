@@ -282,6 +282,7 @@ def build_messages(
     known_facts: str = "",
     house_rules: str = "",
     output_lang: str = "",
+    related_context: str = "",
 ) -> list[dict[str, str]]:
     """Build a self-contained prompt with exact file line numbers for citation.
 
@@ -302,6 +303,8 @@ def build_messages(
     ]
     if callers or caller_details:
         parts.append(render_callers(callers or [], caller_details))
+    if related_context:
+        parts.append(related_context)
     if known_facts:
         parts.append(known_facts)
     context = "\n\n".join(parts)
@@ -312,7 +315,8 @@ def build_messages(
             "content": (
                 f"Review this code change (symbol: {unit.symbol}, risk tags: {unit.risk_tags}).\n"
                 "Cite only lines from the reviewed file excerpt below, using their absolute "
-                "line numbers. Caller snippets are context, not a citable location.\n\n"
+                "line numbers. Caller snippets and repository context are context, not a "
+                "citable location.\n\n"
                 f"{context}"
             ),
         },
@@ -462,6 +466,7 @@ async def review_unit(
     output_lang: str = "",
     cache: UnitCache | None = None,
     max_tokens: int | None = None,
+    context_depth: str = "off",
 ) -> tuple[list[Finding], list[dict], Completion, list[dict]]:
     """Review one unit on one model.
 
@@ -493,11 +498,14 @@ async def review_unit(
     # worker threads keeps parallel model calls actually parallel.
     if static_ok:
         ctx, diags = await asyncio.gather(
-            asyncio.to_thread(build_context, unit, repo_root, sources),
+            asyncio.to_thread(build_context, unit, repo_root, sources, context_depth),
             asyncio.to_thread(collect_static, unit.primary_file, repo_root),
         )
     else:
-        ctx, diags = await asyncio.to_thread(build_context, unit, repo_root, sources), []
+        ctx, diags = (
+            await asyncio.to_thread(build_context, unit, repo_root, sources, context_depth),
+            [],
+        )
     ranges = excerpt_ranges(unit, len(source_lines), ctx.get("enclosing_range"))
     relevant = _diags_in_ranges(diags, unit.primary_file, ranges)
 
@@ -510,6 +518,7 @@ async def review_unit(
         known_facts=known_facts_block(relevant),
         house_rules=house_rules,
         output_lang=output_lang,
+        related_context=ctx.get("repo_context", ""),
     )
     budget = review_max_tokens()
     if max_tokens:

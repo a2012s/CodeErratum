@@ -100,6 +100,7 @@ def _paying_review_with(
         sink=None,
         on_unit_complete=None,
         cache=None,
+        context_depth="off",
     ):
         assert sink is not None
         per_unit: dict[str, list[Finding]] = {}
@@ -219,6 +220,7 @@ def test_a_replayed_unit_does_not_burn_the_budget(monkeypatch, tmp_path):
         sink=None,
         on_unit_complete=None,
         cache=None,
+        context_depth="off",
     ):
         for unit in units:
             sink.calls.append(
@@ -264,6 +266,7 @@ def test_no_budget_means_no_fuse(monkeypatch, tmp_path):
         sink=None,
         on_unit_complete=None,
         cache=None,
+        context_depth="off",
     ):
         for unit in units:
             sink.calls.append(

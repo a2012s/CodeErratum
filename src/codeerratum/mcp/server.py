@@ -135,6 +135,16 @@ TOOLS: list[dict] = [
                         "all = every unique finding."
                     ),
                 },
+                "context_depth": {
+                    "type": "string",
+                    "enum": ["off", "callees", "full"],
+                    "default": "off",
+                    "description": (
+                        "Repository context added to the review prompt: off; callees = "
+                        "definitions of functions the changed code calls; full = callees + "
+                        "test-file snippets that reference the changed symbol."
+                    ),
+                },
                 "include_non_code": {
                     "type": "boolean",
                     "default": False,
@@ -479,6 +489,7 @@ def _tool_review_diff(args: dict) -> dict:
             paths=str(args.get("paths") or ""),
             tiered=_as_bool(args.get("tiered"), False),
             falsify_scope=str(args.get("falsify_scope") or ""),
+            context_depth=str(args.get("context_depth") or ""),
             include_non_code=_as_bool(args.get("include_non_code"), False),
         )
     except NoChanges as exc:

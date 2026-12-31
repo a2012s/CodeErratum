@@ -90,6 +90,7 @@ def _mirroring_review_with(done: int, then: BaseException | None = None):
         sink=None,
         on_unit_complete=None,
         cache=None,
+        context_depth="off",
     ):
         assert sink is not None
         per_unit: dict = {}
@@ -193,6 +194,7 @@ def test_no_checkpoint_before_the_first_unit(monkeypatch, tmp_path):
         sink=None,
         on_unit_complete=None,
         cache=None,
+        context_depth="off",
     ):
         if on_unit_complete:
             on_unit_complete()  # fires before anything landed in the sink

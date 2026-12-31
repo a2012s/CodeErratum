@@ -162,6 +162,12 @@ def review(
         help="Falsification round: off | high_risk (default: P0/P1, or P2 in "
         "security/memory categories; P3 never) | all",
     ),
+    context_depth: str = typer.Option(
+        "",
+        "--context-depth",
+        help="Repository context added to the review prompt: off (default) | callees "
+        "(definitions of called functions) | full (callees + related test snippets)",
+    ),
     token_budget: int = typer.Option(
         0,
         "--token-budget",
@@ -198,6 +204,7 @@ def review(
             include_non_code=include_non_code,
             tiered=tiered and not no_tiered,
             falsify_scope=falsify_scope,
+            context_depth=context_depth,
             token_budget=token_budget or None,
             whitespace=whitespace.value,
         )

@@ -22,6 +22,7 @@ from ..context import (
     anchor_window,
     build_context,
     lookup_names,
+    normalize_context_depth,
     related_definitions_block,
 )
 from ..evidence import collect_static, known_facts_block
@@ -268,6 +269,7 @@ async def _review_with(
     sink: _PartialRun | None = None,
     on_unit_complete: Callable[[], None] | None = None,
     cache: UnitCache | None = None,
+    context_depth: str = "off",
 ) -> tuple[dict[str, list[Finding]], list[dict], list[dict], list[dict]]:
     """Run one model over all units, a bounded number at a time.
 
@@ -326,6 +328,7 @@ async def _review_with(
                         output_lang=output_lang,
                         cache=cache,
                         max_tokens=spec.max_tokens,
+                        context_depth=context_depth,
                     )
                 except Exception as exc:  # noqa: BLE001 - one model/unit failing must not kill the run
                     rejected.append(
@@ -585,6 +588,7 @@ async def run_review(
     unit_cache: UnitCache | None = None,
     token_budget: int | None = None,
     falsify_scope: str = DEFAULT_FALSIFY_SCOPE,
+    context_depth: str = "off",
 ) -> tuple[FindingCollection, list[dict], list[dict]]:
     """Orchestrate a full run. Returns (collection, call stats, all static diags).
 
@@ -612,6 +616,7 @@ async def run_review(
     language the reader cannot read is worse than no verdict.
     """
     say = progress or (lambda _msg: None)
+    context_depth = normalize_context_depth(context_depth)
     active: set[asyncio.Task] = set()
     # Every provider owns a pooled HTTP client. Track them all here so the
     # finally block releases sockets even when a unit or the whole run fails.
@@ -741,6 +746,7 @@ async def run_review(
                     sink=partial,
                     on_unit_complete=_note_unit_done,
                     cache=unit_cache,
+                    context_depth=context_depth,
                 )
             )
             for m in reviewers
@@ -814,6 +820,7 @@ async def run_review(
                                     output_lang,
                                     unit_cache,
                                     max_tokens=verifier_spec.max_tokens,  # type: ignore[union-attr]
+                                    context_depth=context_depth,
                                 )
                             )
                             active.add(task)

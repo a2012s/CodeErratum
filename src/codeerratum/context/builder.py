@@ -9,6 +9,7 @@ from __future__ import annotations
 import ast
 import hashlib
 import os
+import posixpath
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -232,8 +233,18 @@ def _remember(key: tuple[str, str, str], value: list[str]) -> None:
     _CALLER_CACHE[key] = list(value)
 
 
-def build_context(unit: ReviewUnit, repo_root: Path, sources: dict[str, str] | None = None) -> dict:
-    """Assemble the enrichment block used by the review prompt."""
+def build_context(
+    unit: ReviewUnit,
+    repo_root: Path,
+    sources: dict[str, str] | None = None,
+    depth: str = "off",
+) -> dict:
+    """Assemble the enrichment block used by the review prompt.
+
+    ``depth`` (``off | callees | full``) adds the repository-level context
+    block. It defaults to off so existing callers (falsifier retry, tests)
+    pay nothing for a feature that only the review prompt opts into.
+    """
     source_path = repo_root / unit.primary_file
     blob = (sources or {}).get(unit.primary_file)
     if blob is not None:
@@ -246,11 +257,32 @@ def build_context(unit: ReviewUnit, repo_root: Path, sources: dict[str, str] | N
         )
     span = enclosing_range(unit, source) if source else None
     callers = callers_of(unit, repo_root, sources)
+    enclosing = enclosing_source(unit, source) if source else ""
+    repo_context = ""
+    if depth and depth != "off":
+        # The enclosing symbol is what the model already sees; for files with
+        # no parsed enclosing symbol (C/Go/Java/...) the prompt shows the hunk
+        # excerpt, so the callees of the changed lines are the relevant ones.
+        if enclosing and len(enclosing) <= 20000:
+            code_text = enclosing
+            exclude = (unit.primary_file, span[0], span[1]) if span else None
+        else:
+            code_text = "\n".join(h.content for h in unit.hunks)
+            exclude = None
+        repo_context = repo_context_block(
+            unit,
+            code_text,
+            repo_root,
+            sources,
+            depth=depth,
+            exclude_span=exclude,
+        )
     return {
-        "enclosing": enclosing_source(unit, source) if source else "",
+        "enclosing": enclosing,
         "enclosing_range": span,
         "callers": callers,
         "caller_snippets": caller_snippets(callers, repo_root, sources),
+        "repo_context": repo_context,
         "symbol": unit.symbol,
         "risk_tags": unit.risk_tags,
     }
@@ -288,7 +320,35 @@ _LOOKUP_SKIP_DIRS = frozenset(
     }
 )
 _LOOKUP_SUFFIXES = frozenset(
-    {".py", ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".html", ".htm", ".vue", ".svelte"}
+    {
+        ".py",
+        ".js",
+        ".jsx",
+        ".mjs",
+        ".cjs",
+        ".ts",
+        ".tsx",
+        ".mts",
+        ".cts",
+        ".html",
+        ".htm",
+        ".vue",
+        ".svelte",
+        ".go",
+        ".java",
+        ".cs",
+        ".c",
+        ".cc",
+        ".cpp",
+        ".cxx",
+        ".h",
+        ".hh",
+        ".hpp",
+        ".hxx",
+        ".php",
+        ".phtml",
+        ".rs",
+    }
 )
 _LOOKUP_FILE_CAP = 4000
 _LOOKUP_FILE_BYTES = 400_000
@@ -416,11 +476,152 @@ def _python_definitions(rel: str, text: str) -> list[Definition]:
     return out
 
 
+# ── multi-language definition extraction (regex, zero dependencies) ──────────
+#
+# The falsifier-retry lookup only knew Python and JS/TS, so a repo-level bug in
+# Go/Java/C#/C++/PHP/Rust had no cross-file context at all. These patterns only
+# need to recognise a declaration line and its brace-matched end; they are
+# deliberately conservative (a line that looks like a call must not register as
+# a definition), because the cost of a false positive is a confusing block in
+# the prompt, while the cost of a miss is simply no context.
+_DEF_KEYWORDS = frozenset(
+    {
+        "if",
+        "else",
+        "for",
+        "foreach",
+        "while",
+        "do",
+        "switch",
+        "case",
+        "default",
+        "try",
+        "catch",
+        "finally",
+        "return",
+        "throw",
+        "new",
+        "delete",
+        "sizeof",
+        "typeof",
+        "instanceof",
+        "using",
+        "lock",
+        "fixed",
+        "when",
+        "goto",
+        "break",
+        "continue",
+        "yield",
+        "await",
+        "super",
+        "this",
+        "base",
+        "assert",
+        "synchronized",
+    }
+)
+_GO_PATTERNS = (
+    re.compile(r"^\s*func\s+(?:\([^)]*\)\s*)?(?P<name>[A-Za-z_]\w*)\s*(?:\[[^\]]*\])?\s*\("),
+    re.compile(r"^\s*type\s+(?P<name>[A-Za-z_]\w*)\s+(?:struct|interface)\b"),
+)
+_JAVA_PATTERNS = (
+    re.compile(
+        r"^\s*(?:(?:public|protected|private|static|final|abstract|sealed|non-sealed|"
+        r"strictfp)\s+)*(?:class|interface|enum|record|@interface)\s+(?P<name>[A-Za-z_$][\w$]*)"
+    ),
+    re.compile(
+        r"^\s*(?:(?:public|protected|private|static|final|abstract|synchronized|native|"
+        r"default|strictfp)\s+)*(?:<[^>{};]+>\s+)?(?:[\w$<>\[\],.?\s]+?\s+)?"
+        r"(?P<name>[A-Za-z_$][\w$]*)\s*\([^;{}]*\)\s*(?:throws\s+[\w.,\s]+)?\{"
+    ),
+)
+_CS_PATTERNS = (
+    re.compile(
+        r"^\s*(?:(?:public|protected|private|internal|static|abstract|sealed|partial|"
+        r"readonly|ref|unsafe|new)\s+)*(?:class|interface|struct|enum|record)\s+"
+        r"(?P<name>[A-Za-z_]\w*)"
+    ),
+    re.compile(
+        r"^\s*(?:(?:public|protected|private|internal|static|async|virtual|override|"
+        r"sealed|extern|unsafe|new|partial|abstract|readonly)\s+)*(?:[\w<>\[\],.?\s]+?\s+)?"
+        r"(?P<name>[A-Za-z_]\w*)\s*(?:<[^<>()]*>)?\s*\([^;{}]*\)\s*"
+        r"(?:where\s+[^{]+)?\{?\s*$"
+    ),
+)
+_CPP_PATTERNS = (
+    re.compile(
+        r"^\s*(?:template\s*<[^>]*>\s*)?(?:(?:static|inline|extern|virtual|constexpr|"
+        r"explicit|friend|const|unsigned|signed|struct|enum|class|typename|auto|volatile)"
+        r"\s+)*(?:[\w:<>,*&~]+\s+)+(?P<name>[A-Za-z_~]\w*)\s*\([^;{}]*\)\s*"
+        r"(?:const\s*)?(?:noexcept\s*)?(?:override\s*)?(?:\{|$)"
+    ),
+    re.compile(
+        r"^\s*(?:[\w:<>,*&~\s]+?\s+)?[A-Za-z_]\w*::(?P<name>[A-Za-z_~]\w*)\s*"
+        r"\([^;{}]*\)\s*(?:const\s*)?(?:\{|$)"
+    ),
+    re.compile(
+        r"^\s*(?:typedef\s+)?(?:class|struct|enum(?:\s+class)?|union)\s+(?P<name>[A-Za-z_]\w*)"
+    ),
+)
+_PHP_PATTERNS = (
+    re.compile(
+        r"^\s*(?:(?:public|protected|private|static|final|abstract)\s+)*function\s+"
+        r"&?\s*(?P<name>[A-Za-z_]\w*)\s*\("
+    ),
+    re.compile(
+        r"^\s*(?:(?:abstract|final|readonly)\s+)*(?:class|interface|trait|enum)\s+"
+        r"(?P<name>[A-Za-z_]\w*)"
+    ),
+)
+_RUST_PATTERNS = (
+    re.compile(
+        r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:default\s+)?(?:const\s+)?(?:async\s+)?"
+        r"(?:unsafe\s+)?(?:extern\s+\"[^\"]*\"\s+)?fn\s+(?P<name>[A-Za-z_]\w*)"
+    ),
+    re.compile(
+        r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:struct|enum|trait|union|type)\s+"
+        r"(?P<name>[A-Za-z_]\w*)"
+    ),
+    re.compile(r"^\s*impl(?:<[^>]*>)?\s+(?:[\w:<>\s]+\s+for\s+)?(?P<name>[A-Za-z_]\w*)"),
+)
+_PATTERN_DISPATCH = (
+    ((".go",), _GO_PATTERNS),
+    ((".java",), _JAVA_PATTERNS),
+    ((".cs",), _CS_PATTERNS),
+    ((".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx"), _CPP_PATTERNS),
+    ((".php", ".phtml"), _PHP_PATTERNS),
+    ((".rs",), _RUST_PATTERNS),
+)
+_JS_SUFFIXES = frozenset({".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts"})
+
+
+def _pattern_definitions(rel: str, text: str, patterns) -> list[Definition]:
+    lines = text.splitlines()
+    out: list[Definition] = []
+    for index, line in enumerate(lines):
+        for pattern in patterns:
+            match = pattern.match(line)
+            if not match:
+                continue
+            name = match.group("name")
+            if name in _DEF_KEYWORDS:
+                break
+            out.append(Definition(name, rel, index + 1, _js_block_end(lines, index)))
+            break
+    return out
+
+
 def _definitions_in(rel: str, text: str) -> list[Definition]:
-    if rel.endswith(".py"):
+    suffix = Path(rel).suffix.lower()
+    if suffix == ".py":
         return _python_definitions(rel, text)
-    # JS/TS, and the scripts embedded in HTML/Vue/Svelte files: the line
-    # patterns ignore markup tags.
+    if suffix in _JS_SUFFIXES:
+        return _js_definitions(rel, text)
+    for suffixes, patterns in _PATTERN_DISPATCH:
+        if suffix in suffixes:
+            return _pattern_definitions(rel, text, patterns)
+    # HTML/Vue/Svelte embed scripts: the line patterns ignore markup tags.
     return _js_definitions(rel, text)
 
 
@@ -589,3 +790,672 @@ def anchor_window(
         last = first + cap - 1
     body = "\n".join(f"{i:5d} | {lines[i - 1]}" for i in range(first, last + 1))
     return f"### {unit.primary_file}:{first}-{last}\n```\n{body}\n```"
+
+
+# ── review-stage repository context (context_depth = off | callees | full) ───
+#
+# Full checkout alone did nothing for recall because the review prompt only
+# showed the enclosing symbol and its callers. This block adds the definitions
+# of the callees the changed code calls, found with a bounded, deterministic
+# search: same directory first, then files reached via imports/includes, then
+# files whose name matches the callee (class-per-file languages), then the same
+# top-level tree, then the rest of the repo, up to _DEF_SCAN_FILE_CAP files.
+# At most REPO_CONTEXT_MAX_DEFS definitions of DEF_MAX_LINES lines and
+# REPO_CONTEXT_MAX_CHARS characters are added — enough for an invariant, never
+# enough to drown the diff.
+
+CONTEXT_DEPTHS = ("off", "callees", "full")
+REPO_CONTEXT_MAX_DEFS = 3
+REPO_CONTEXT_MAX_CHARS = 8000
+REPO_CONTEXT_MAX_CODE_CHARS = 20000
+MAX_CALLEE_NAMES = 24
+_DEF_SCAN_FILE_CAP = 700
+_SOURCE_FILE_CAP = 40000
+_CONTEXT_SKIP_DIRS = _LOOKUP_SKIP_DIRS | frozenset(
+    {
+        "testdata",
+        "test-data",
+        "fixtures",
+        "fixture",
+        "__snapshots__",
+        "__mocks__",
+        "vendor",
+        "third_party",
+        "third-party",
+    }
+)
+_TEST_DIRS = frozenset({"test", "tests", "__tests__", "spec", "specs", "testing", "e2e"})
+
+_CALL_SIMPLE_RE = re.compile(r"(?<![.\w$:])([A-Za-z_$][\w$]{2,})\s*(?:<[^<>()\n]{0,80}>)?\s*\(")
+_CALL_MEMBER_RE = re.compile(r"(?:\.|->|::)\s*([A-Za-z_$][\w$]{2,})\s*\(")
+# A declaration line (`func helper(`, `fn parse(`, `function foo(`) also matches
+# the call shape; skip it so a unit does not look up its own definition name.
+_DEF_PREFIX_WORDS = frozenset(
+    {"func", "fn", "def", "function", "class", "struct", "interface", "enum", "trait", "impl"}
+)
+_CALL_KEYWORDS = _NOT_A_SYMBOL | frozenset(
+    {
+        "if",
+        "else",
+        "for",
+        "foreach",
+        "while",
+        "do",
+        "switch",
+        "case",
+        "default",
+        "try",
+        "catch",
+        "finally",
+        "throw",
+        "new",
+        "delete",
+        "sizeof",
+        "typeof",
+        "instanceof",
+        "using",
+        "lock",
+        "when",
+        "return",
+        "yield",
+        "await",
+        "super",
+        "this",
+        "base",
+        "assert",
+        "func",
+        "fn",
+        "def",
+        "lambda",
+        "trait",
+        "impl",
+        "struct",
+        "enum",
+        "interface",
+        "class",
+        "operator",
+        "nameof",
+        "void",
+        "null",
+        "nil",
+        "none",
+        "true",
+        "false",
+        "main",
+    }
+)
+
+
+def normalize_context_depth(value: str | None) -> str:
+    """Validate ``off | callees | full``; empty means off."""
+    depth = (value or "").strip().lower() or "off"
+    if depth not in CONTEXT_DEPTHS:
+        raise ValueError(f"Invalid context_depth={value!r}; choose from off, callees, full")
+    return depth
+
+
+def callee_names(code_text: str, limit: int = MAX_CALLEE_NAMES) -> list[str]:
+    """Function/method names called in ``code_text``, in source order.
+
+    Handles free calls (``helper(``) and member/qualified calls
+    (``obj.Method(``, ``pkg.Func(``, ``self::run(``). Dotted receivers are
+    resolved by the last segment — the lookup matches declaration names, so
+    ``pkg.Func`` must search for ``Func``.
+    """
+    text = code_text or ""
+    matches = [(match, False) for match in _CALL_SIMPLE_RE.finditer(text)]
+    matches += [(match, True) for match in _CALL_MEMBER_RE.finditer(text)]
+    matches.sort(key=lambda item: item[0].start())
+    names: list[str] = []
+    seen: set[str] = set()
+    for match, member in matches:
+        word = match.group(1)
+        key = word.lower()
+        if key in seen or word in _CALL_KEYWORDS:
+            continue
+        if not member:
+            line_start = text.rfind("\n", 0, match.start()) + 1
+            before = text[line_start : match.start()].rstrip()
+            previous = before.rsplit(None, 1)[-1] if before else ""
+            if previous in _DEF_PREFIX_WORDS:
+                continue
+        seen.add(key)
+        names.append(word)
+        if len(names) >= limit:
+            break
+    return names
+
+
+def _language_family(rel: str) -> str:
+    suffix = Path(rel).suffix.lower()
+    if suffix == ".py":
+        return "py"
+    if suffix in _JS_SUFFIXES or suffix in (".html", ".htm", ".vue", ".svelte"):
+        return "js"
+    if suffix == ".go":
+        return "go"
+    if suffix == ".java":
+        return "java"
+    if suffix == ".cs":
+        return "cs"
+    if suffix in (".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx"):
+        return "cpp"
+    if suffix in (".php", ".phtml"):
+        return "php"
+    if suffix == ".rs":
+        return "rs"
+    return suffix
+
+
+def _is_test_path(rel: str) -> bool:
+    """Test/fixture path heuristic (case-sensitive suffixes for Java/C# style)."""
+    parts = rel.split("/")
+    lowered = [part.lower() for part in parts]
+    if any(part in _TEST_DIRS for part in lowered[:-1]):
+        return True
+    name = parts[-1]
+    low = name.lower()
+    if low.startswith("test_") or low.endswith(("_test.go", "_test.py", "_test.rs")):
+        return True
+    if ".test." in low or ".spec." in low:
+        return True
+    stem = name.split(".")[0]
+    return stem.endswith(("Test", "Tests", "Spec"))
+
+
+def _source_files(repo_root: Path) -> list[tuple[str, Path, int]]:
+    """Every source file in the repo (build/vendor/testdata dirs skipped)."""
+    files: list[tuple[str, Path, int]] = []
+    for dirpath, dirnames, filenames in os.walk(repo_root):
+        dirnames[:] = sorted(
+            d for d in dirnames if d not in _CONTEXT_SKIP_DIRS and not d.endswith(".egg-info")
+        )
+        for name in sorted(filenames):
+            if Path(name).suffix.lower() not in _LOOKUP_SUFFIXES:
+                continue
+            full = Path(dirpath) / name
+            try:
+                size = full.stat().st_size
+            except OSError:
+                continue
+            if size > _LOOKUP_FILE_BYTES:
+                continue
+            files.append((full.relative_to(repo_root).as_posix(), full, size))
+            if len(files) >= _SOURCE_FILE_CAP:
+                return files
+    return files
+
+
+def _python_import_rels(primary: str, source: str, rel_set: set[str]) -> set[str]:
+    out: set[str] = set()
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError):
+        return out
+    base = posixpath.dirname(primary)
+
+    def add_module(prefix: str) -> None:
+        if not prefix:
+            return
+        for cand in (f"{prefix}.py", f"{prefix}/__init__.py"):
+            if cand in rel_set:
+                out.add(cand)
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                add_module(alias.name.replace(".", "/"))
+        elif isinstance(node, ast.ImportFrom):
+            mod = (node.module or "").replace(".", "/")
+            if node.level:
+                parts = base.split("/") if base else []
+                up = node.level - 1
+                parts = parts[: max(0, len(parts) - up)]
+                prefix = "/".join(part for part in [*parts, mod] if part)
+            else:
+                prefix = mod
+            add_module(prefix)
+            for alias in node.names:
+                if alias.name == "*":
+                    continue
+                cand = f"{prefix}/{alias.name}.py" if prefix else f"{alias.name}.py"
+                if cand in rel_set:
+                    out.add(cand)
+    return out
+
+
+_JS_IMPORT_RE = re.compile(r"""(?:\bfrom\s+|\brequire\(\s*|\bimport\s+)['"]([^'"]+)['"]""")
+_JS_RESOLVE_SUFFIXES = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts")
+
+
+def _js_import_rels(primary: str, source: str, rel_set: set[str]) -> set[str]:
+    out: set[str] = set()
+    base = posixpath.dirname(primary)
+    for match in _JS_IMPORT_RE.finditer(source):
+        spec = match.group(1)
+        if not spec.startswith("."):
+            continue
+        target = posixpath.normpath(posixpath.join(base, spec))
+        if target.startswith(".."):
+            continue
+        if target in rel_set:
+            out.add(target)
+        for suffix in _JS_RESOLVE_SUFFIXES:
+            cand = target + suffix
+            if cand in rel_set:
+                out.add(cand)
+            index_cand = f"{target}/index{suffix}"
+            if index_cand in rel_set:
+                out.add(index_cand)
+    return out
+
+
+_GO_IMPORT_RE = re.compile(r'^\s*(?:[A-Za-z_]\w*\s+)?"([^"]+)"\s*$')
+
+
+def _go_import_rels(primary: str, source: str, rel_set: set[str], repo_root: Path) -> set[str]:
+    # Locate the module root: nearest ancestor with a go.mod (workspace modules
+    # keep their own go.mod, so the immediate one is the right prefix).
+    directory = posixpath.dirname(primary)
+    module_root = ""
+    module_path = ""
+    for _ in range(6):
+        go_mod = f"{directory}/go.mod" if directory else "go.mod"
+        if go_mod in rel_set:
+            module_root = directory
+            try:
+                text = (repo_root / go_mod).read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                return set()
+            for line in text.splitlines():
+                if line.strip().startswith("module "):
+                    module_path = line.split(None, 1)[1].strip()
+                    break
+            break
+        if not directory:
+            break
+        directory = posixpath.dirname(directory)
+    if not module_path:
+        return set()
+    dirs: set[str] = set()
+    for line in source.splitlines():
+        match = _GO_IMPORT_RE.match(line)
+        if not match:
+            continue
+        spec = match.group(1)
+        if spec == module_path:
+            rel_dir = module_root
+        elif spec.startswith(module_path + "/"):
+            tail = spec[len(module_path) + 1 :]
+            rel_dir = f"{module_root}/{tail}" if module_root else tail
+        else:
+            continue
+        dirs.add(rel_dir)
+    return {rel for rel in rel_set if posixpath.dirname(rel) in dirs}
+
+
+_CPP_INCLUDE_RE = re.compile(r'^\s*#\s*include\s*["<]([^">]+)[">]')
+
+
+def _cpp_import_rels(primary: str, source: str, rel_set: set[str]) -> set[str]:
+    out: set[str] = set()
+    base = posixpath.dirname(primary)
+    for match in _CPP_INCLUDE_RE.finditer(source):
+        inc = match.group(1).replace("\\", "/")
+        if inc.startswith("/") or ".." in inc.split("/"):
+            continue
+        for cand in (posixpath.normpath(posixpath.join(base, inc)), inc):
+            if cand in rel_set:
+                out.add(cand)
+        suffix = "/" + inc
+        out.update(rel for rel in rel_set if rel.endswith(suffix))
+    return out
+
+
+_RUST_MOD_RE = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+([A-Za-z_]\w*)\s*;", re.M)
+_RUST_USE_RE = re.compile(r"^\s*(?:pub\s+)?use\s+(?:::)?([A-Za-z_]\w*)(?:::+([\w:{}*, ]+))?", re.M)
+
+
+def _rust_import_rels(primary: str, source: str, rel_set: set[str]) -> set[str]:
+    out: set[str] = set()
+    base = posixpath.dirname(primary)
+    root = base
+    probe = base
+    for _ in range(8):
+        marker = f"{probe}/lib.rs" if probe else "lib.rs"
+        main_marker = f"{probe}/main.rs" if probe else "main.rs"
+        if marker in rel_set or main_marker in rel_set:
+            root = probe
+            break
+        if not probe or probe == "src":
+            root = probe
+            break
+        probe = posixpath.dirname(probe)
+
+    def add_path(dir_path: str, tail: str) -> None:
+        parts = [part for part in tail.replace("::", "/").replace("{", "").split("/") if part]
+        for idx in range(len(parts)):
+            stem = (
+                "/".join([dir_path, *parts[: idx + 1]]) if dir_path else "/".join(parts[: idx + 1])
+            )
+            for cand in (f"{stem}.rs", f"{stem}/mod.rs"):
+                if cand in rel_set:
+                    out.add(cand)
+
+    for match in _RUST_MOD_RE.finditer(source):
+        name = match.group(1)
+        for cand in (
+            f"{base}/{name}.rs" if base else f"{name}.rs",
+            f"{base}/{name}/mod.rs" if base else f"{name}/mod.rs",
+        ):
+            if cand in rel_set:
+                out.add(cand)
+    for match in _RUST_USE_RE.finditer(source):
+        head = match.group(1)
+        rest = match.group(2) or ""
+        if head == "crate":
+            add_path(root, rest)
+        elif head == "self":
+            add_path(base, rest)
+        elif head == "super":
+            add_path(posixpath.dirname(base), rest)
+        else:
+            # External crate in the same workspace: linera_core -> linera-core/src
+            crate_dir = ""
+            for rel in rel_set:
+                top = rel.split("/")[0]
+                if top.replace("-", "_") == head:
+                    candidate = f"{top}/src"
+                    if any(r.startswith(candidate + "/") for r in rel_set):
+                        crate_dir = candidate
+                        break
+            if crate_dir:
+                add_path(crate_dir, rest)
+    return out
+
+
+_JAVA_IMPORT_RE = re.compile(r"^\s*import\s+(?:static\s+)?([\w.*]+)\s*;", re.M)
+
+
+def _java_import_rels(source: str, rel_set: set[str]) -> set[str]:
+    out: set[str] = set()
+    for match in _JAVA_IMPORT_RE.finditer(source):
+        name = match.group(1)
+        if name.endswith(".*"):
+            dir_suffix = name[:-2].replace(".", "/") + "/"
+            out.update(
+                rel for rel in rel_set if rel.startswith(dir_suffix) or f"/{dir_suffix}" in rel
+            )
+        else:
+            file_suffix = name.replace(".", "/") + ".java"
+            out.update(
+                rel for rel in rel_set if rel.endswith("/" + file_suffix) or rel == file_suffix
+            )
+    return out
+
+
+_PHP_USE_RE = re.compile(r"^\s*use\s+([\w\\]+)\s*;", re.M)
+_PHP_INCLUDE_RE = re.compile(r"""(?:require|include)(?:_once)?\s*\(?\s*['"]([^'"]+)['"]""")
+
+
+def _php_import_rels(primary: str, source: str, rel_set: set[str]) -> set[str]:
+    out: set[str] = set()
+    base = posixpath.dirname(primary)
+    for match in _PHP_USE_RE.finditer(source):
+        file_suffix = match.group(1).replace("\\", "/") + ".php"
+        out.update(rel for rel in rel_set if rel.endswith("/" + file_suffix) or rel == file_suffix)
+    for match in _PHP_INCLUDE_RE.finditer(source):
+        spec = match.group(1).replace("\\", "/")
+        for cand in (posixpath.normpath(posixpath.join(base, spec)), spec.lstrip("/")):
+            if cand in rel_set:
+                out.add(cand)
+    return out
+
+
+def _import_candidate_rels(primary: str, source: str, rels: list[str], repo_root: Path) -> set[str]:
+    rel_set = set(rels)
+    suffix = Path(primary).suffix.lower()
+    if suffix == ".py":
+        return _python_import_rels(primary, source, rel_set)
+    if suffix in _JS_SUFFIXES:
+        return _js_import_rels(primary, source, rel_set)
+    if suffix == ".go":
+        return _go_import_rels(primary, source, rel_set, repo_root)
+    if suffix in (".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx"):
+        return _cpp_import_rels(primary, source, rel_set)
+    if suffix == ".rs":
+        return _rust_import_rels(primary, source, rel_set)
+    if suffix == ".java":
+        return _java_import_rels(source, rel_set)
+    if suffix in (".php", ".phtml"):
+        return _php_import_rels(primary, source, rel_set)
+    return set()
+
+
+def _ordered_candidates(
+    files: list[tuple[str, Path, int]],
+    primary: str,
+    source: str,
+    names: list[str],
+    repo_root: Path,
+) -> list[tuple[str, Path, int]]:
+    """Same-language files ordered by how likely they define a callee."""
+    family = _language_family(primary)
+    peers = [item for item in files if _language_family(item[0]) == family]
+    rels = [rel for rel, _full, _size in peers]
+    import_rels = _import_candidate_rels(primary, source, rels, repo_root)
+    primary_dir = posixpath.dirname(primary)
+    top = primary.split("/")[0] if "/" in primary else ""
+    stems = {name.lower() for name in names}
+    buckets: tuple[list[tuple[str, Path, int]], ...] = ([], [], [], [], [], [])
+    primary_is_test = _is_test_path(primary)
+    for item in peers:
+        rel = item[0]
+        if not primary_is_test and _is_test_path(rel):
+            buckets[5].append(item)
+            continue
+        directory = posixpath.dirname(rel)
+        if directory == primary_dir:
+            buckets[0].append(item)
+        elif rel in import_rels:
+            buckets[1].append(item)
+        elif Path(rel).stem.lower() in stems:
+            buckets[2].append(item)
+        elif top and (rel == top or rel.startswith(top + "/")):
+            buckets[3].append(item)
+        else:
+            buckets[4].append(item)
+    return [item for bucket in buckets for item in bucket]
+
+
+def find_definition_sites(
+    names: list[str],
+    repo_root: Path,
+    sources: dict[str, str] | None = None,
+    unit_file: str = "",
+    source_text: str = "",
+    limit: int = REPO_CONTEXT_MAX_DEFS,
+    exclude_span: tuple[str, int, int] | None = None,
+    file_cap: int = _DEF_SCAN_FILE_CAP,
+) -> list[tuple[str, Definition]]:
+    """Locate the first definition of each name, stopping after ``limit`` hits."""
+    wanted = [name for name in dict.fromkeys(names) if name]
+    if not wanted or limit <= 0:
+        return []
+    try:
+        files = _source_files(repo_root)
+    except OSError:
+        return []
+    primary = unit_file.replace("\\", "/")
+    ordered = _ordered_candidates(files, primary, source_text, wanted, repo_root)
+    wanted_set = set(wanted)
+    found: dict[str, Definition] = {}
+    scanned = 0
+    for rel, full, _size in ordered:
+        if scanned >= file_cap:
+            break
+        text = (sources or {}).get(rel)
+        if text is None:
+            try:
+                text = full.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+        scanned += 1
+        for site in _definitions_in(rel, text):
+            if site.name not in wanted_set or site.name in found:
+                continue
+            if (
+                exclude_span
+                and rel == exclude_span[0]
+                and site.line <= exclude_span[2]
+                and site.end >= exclude_span[1]
+            ):
+                continue
+            found[site.name] = site
+        if len(found) >= limit:
+            break
+    order = {name: index for index, name in enumerate(wanted)}
+    return sorted(found.items(), key=lambda item: order.get(item[0], 1 << 30))[:limit]
+
+
+def _safe_fence(text: str) -> str:
+    longest = max((len(m.group(0)) for m in re.finditer(r"`+", text)), default=0)
+    return "`" * max(3, longest + 1)
+
+
+def _fence_lang(path: str) -> str:
+    return {
+        ".py": "python",
+        ".go": "go",
+        ".java": "java",
+        ".cs": "csharp",
+        ".c": "c",
+        ".h": "c",
+        ".cc": "cpp",
+        ".cpp": "cpp",
+        ".cxx": "cpp",
+        ".hpp": "cpp",
+        ".php": "php",
+        ".rs": "rust",
+        ".ts": "ts",
+        ".tsx": "tsx",
+        ".js": "js",
+        ".jsx": "jsx",
+    }.get(Path(path).suffix.lower(), "")
+
+
+def _render_definition(
+    name: str, site: Definition, repo_root: Path, sources: dict[str, str] | None
+) -> str | None:
+    text = (sources or {}).get(site.file)
+    if text is None:
+        try:
+            text = (Path(repo_root) / site.file).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return None
+    lines = text.splitlines()
+    start = max(1, site.line)
+    end = min(len(lines), site.end, start + DEF_MAX_LINES - 1)
+    if end < start:
+        return None
+    body = "\n".join(lines[start - 1 : end])
+    if site.end > end:
+        body += "\n... (truncated)"
+    fence = _safe_fence(body)
+    lang = _fence_lang(site.file)
+    return f"### {name} — {site.file}:{start}\n{fence}{lang}\n{body}\n{fence}"
+
+
+def _related_test_block(
+    unit: ReviewUnit, repo_root: Path, sources: dict[str, str] | None = None, limit: int = 2
+) -> str:
+    """First lines of test files that reference the changed symbol (depth=full)."""
+    symbol = unit.symbol.split(".")[-1]
+    if not symbol or symbol.startswith("<"):
+        return ""
+    family = _language_family(unit.primary_file)
+    blocks: list[str] = []
+    try:
+        files = _source_files(repo_root)
+    except OSError:
+        return ""
+    for rel, full, _size in files:
+        if _language_family(rel) != family or not _is_test_path(rel):
+            continue
+        text = (sources or {}).get(rel)
+        if text is None:
+            try:
+                text = full.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+        index = text.find(symbol)
+        if index < 0:
+            continue
+        line_no = text.count("\n", 0, index) + 1
+        window = _line_window(text, line_no, 8)
+        if window is None:
+            continue
+        start, end, body = window
+        fence = _safe_fence(body)
+        blocks.append(f"### {rel}:{start}-{end}\n{fence}\n{body}\n{fence}")
+        if len(blocks) >= limit:
+            break
+    return "\n\n".join(blocks)
+
+
+def repo_context_block(
+    unit: ReviewUnit,
+    code_text: str,
+    repo_root: Path,
+    sources: dict[str, str] | None = None,
+    depth: str = "callees",
+    limit: int = REPO_CONTEXT_MAX_DEFS,
+    max_chars: int = REPO_CONTEXT_MAX_CHARS,
+    exclude_span: tuple[str, int, int] | None = None,
+) -> str:
+    """Render the review-stage repository context block (non-citable).
+
+    ``callees`` adds the definitions of functions/methods called by the changed
+    code; ``full`` additionally adds snippets of test files that reference the
+    changed symbol. Always bounded by count and total characters.
+    """
+    depth = normalize_context_depth(depth)
+    if depth == "off" or not (code_text or "").strip():
+        return ""
+    names = callee_names(code_text)
+    if not names:
+        return ""
+    sites = find_definition_sites(
+        names,
+        repo_root,
+        sources,
+        unit_file=unit.primary_file,
+        source_text=code_text,
+        limit=limit,
+        exclude_span=exclude_span,
+    )
+    blocks: list[str] = []
+    used = 0
+    for name, site in sites:
+        block = _render_definition(name, site, repo_root, sources)
+        if block is None:
+            continue
+        if blocks and used + len(block) > max_chars:
+            break
+        if not blocks and len(block) > max_chars:
+            block = block[:max_chars] + "\n... (truncated)"
+        blocks.append(block)
+        used += len(block)
+    header = (
+        "# Repository context (callees) — reference only, not citable\n\n"
+        "Definitions called by the reviewed code. Do not cite these files or "
+        "lines; anchor every finding in the reviewed file."
+    )
+    parts: list[str] = []
+    if blocks:
+        parts.append(header + "\n\n" + "\n\n".join(blocks))
+    if depth == "full":
+        tests = _related_test_block(unit, repo_root, sources)
+        if tests:
+            parts.append("# Related test files — reference only, not citable\n\n" + tests)
+    return "\n\n".join(parts)

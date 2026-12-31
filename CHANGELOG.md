@@ -2,6 +2,25 @@
 
 ## [Unreleased]
 
+## [0.8.6] — 2026-12-31
+
+AACR 完整检出复测（15 PR）表明仓库体积不是瓶颈：61 个评审单元里 46 个请求字节相同，提示词只带所在符号与调用点。这一版新增可选的评审阶段仓库上下文：
+
+- **`context_depth = off | callees | full`**（`--context-depth`、`CODEERRATUM_CONTEXT_DEPTH`、
+  `config.json` 的 `context_depth`，默认 `off`）：`callees` 从改动代码提取被调用函数/方法名
+  （含 `obj.Method`、`pkg.Func`、`a::b`），按「同目录 → import/include/use 解析出的文件 →
+  同名文件 → 同一顶层目录 → 其余仓库」的顺序有界查定义（最多扫描 700 个文件），
+  最多 3 个定义、每个 45 行、合计 8k 字符，以「reference only, not citable」块注入评审提示词；
+  `full` 额外附带引用改动符号的测试文件片段（≤2 段）。锚点校验仍只接受被评审文件。
+- **多语言定义抽取**：在原有的 Python AST 与 JS/TS 正则之上补齐 Go、Java、C#、C/C++、PHP、Rust
+  的声明行与花括号配对；候选排序跳过 vendor/testdata 并把测试文件后置，`main` 与语言关键字
+  不作为被调用符号。
+- **接线**：`review_unit` / `run_review` / `execute_review` 透传 depth（tiered verifier 同样生效），
+  `run_meta.json` 记录 `context_depth`，web 与 MCP 同步接受该字段；缓存键由最终 messages
+  计算，开关变化自动失效旧缓存。
+- 测试：新增 `tests/test_repo_context.py` 10 条（多语言定义、被调用名提取、数量/字符预算、
+  非引用标记、review_unit 透传、env/config 往返）；全量 **817 passed**。
+
 ## [0.8.5] — 2026-12-31
 
 - **证伪范围再收窄**：`high_risk` 下 P3 一律按 `off` 处理——即使分类是安全/内存类

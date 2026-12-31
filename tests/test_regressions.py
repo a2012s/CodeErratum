@@ -700,6 +700,7 @@ def test_pipeline_reads_the_diff_revisions_blobs(tmp_path, monkeypatch):
         unit_cache=None,
         token_budget=None,
         falsify_scope="high_risk",
+        context_depth="off",
     ):
         captured["sources"] = sources
         return (
@@ -765,6 +766,7 @@ def test_rejected_history_reaches_the_ranker(tmp_path, monkeypatch):
         unit_cache=None,
         token_budget=None,
         falsify_scope="high_risk",
+        context_depth="off",
     ):
         captured["counts"] = rejected_category_counts
         return (
@@ -1089,6 +1091,7 @@ def test_run_review_returns_partial_collection_when_one_unit_finished(monkeypatc
         sink=None,
         on_unit_complete=None,
         cache=None,
+        context_depth="off",
     ):
         assert sink is not None
         sink.per_unit.setdefault(spec.model_id, {}).setdefault(units[0].unit_id, []).append(finding)

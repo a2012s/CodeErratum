@@ -25,6 +25,7 @@ from pathlib import Path
 from .config import Config
 from .config_store import CONFIG_REL
 from .config_store import effective as effective_config
+from .context import normalize_context_depth
 from .evidence import missing_static_tools
 from .i18n import get_lang, t
 from .ingest import (
@@ -596,6 +597,7 @@ def execute_review(
     token_budget: int | None = None,
     whitespace: str = "keep",
     falsify_scope: str = "",
+    context_depth: str = "",
 ) -> ReviewOutcome:
     """Run the whole pipeline and persist artifacts + feedback rows.
 
@@ -664,6 +666,8 @@ def execute_review(
             model=config.model,
             registry=registry,
             mode=config.mode,
+            falsify_scope=config.falsify_scope,
+            context_depth=config.context_depth,
         )
     run_mode = resolve_mode(mode, config)
     try:
@@ -671,6 +675,14 @@ def execute_review(
             falsify_scope
             or os.environ.get("CODEERRATUM_FALSIFY_SCOPE", "").strip()
             or config.falsify_scope
+        )
+    except ValueError as exc:
+        raise ConfigError(str(exc)) from exc
+    try:
+        resolved_depth = normalize_context_depth(
+            context_depth
+            or os.environ.get("CODEERRATUM_CONTEXT_DEPTH", "").strip()
+            or config.context_depth
         )
     except ValueError as exc:
         raise ConfigError(str(exc)) from exc
@@ -736,6 +748,7 @@ def execute_review(
                 "max_units": max_units,
                 "whitespace": whitespace_mode,
                 "falsify_scope": resolved_scope,
+                "context_depth": resolved_depth,
             },
             ensure_ascii=False,
             indent=2,
@@ -933,6 +946,7 @@ def execute_review(
                 unit_cache=cache,
                 token_budget=token_budget,
                 falsify_scope=resolved_scope,
+                context_depth=resolved_depth,
             )
         )
         # A compiler error on a changed line is a finding even when no model

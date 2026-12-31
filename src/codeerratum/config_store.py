@@ -99,6 +99,11 @@ def _read(path: Path, label: str) -> Config | None:
         raise ValueError(
             f"{label}: invalid falsify_scope {falsify_scope!r}; choose off/high_risk/all"
         )
+    context_depth = str(data.get("context_depth") or "off").strip().lower()
+    if context_depth not in ("off", "callees", "full"):
+        raise ValueError(
+            f"{label}: invalid context_depth {context_depth!r}; choose off/callees/full"
+        )
     models = data.get("models")
     if not isinstance(models, list) or not models:
         raise ValueError(f"{label}: models must be a non-empty array")
@@ -111,6 +116,7 @@ def _read(path: Path, label: str) -> Config | None:
         registry=registry,
         mode=mode,  # type: ignore[arg-type]
         falsify_scope=falsify_scope,
+        context_depth=context_depth,
     )
     if len(_READ_CACHE) >= _READ_CACHE_SIZE:
         _READ_CACHE.clear()
@@ -161,6 +167,7 @@ def public(repo_root: Path) -> dict:
         "configured": False,
         "mode": "quick",
         "falsify_scope": "high_risk",
+        "context_depth": "off",
         "models": [],
         "config_error": "",
     }
@@ -180,6 +187,7 @@ def public(repo_root: Path) -> dict:
         path=USER_CONFIG_LABEL if source == "user" else str(CONFIG_REL),
         mode=config.mode,
         falsify_scope=config.falsify_scope,
+        context_depth=config.context_depth,
         models=[
             {
                 "model_id": m.model_id,
@@ -241,6 +249,10 @@ def _save_unlocked(repo_root: Path, payload: dict) -> dict:
     scope = str(payload.get("falsify_scope") or previous_scope).strip().lower()
     if scope not in ("off", "high_risk", "all"):
         raise ValueError("falsify_scope must be one of off, high_risk, all")
+    previous_depth = old.context_depth if old else (user_old.context_depth if user_old else "off")
+    depth = str(payload.get("context_depth") or previous_depth).strip().lower()
+    if depth not in ("off", "callees", "full"):
+        raise ValueError("context_depth must be one of off, callees, full")
 
     specs: list[ModelSpec] = []
     for raw in models:
@@ -293,6 +305,7 @@ def _save_unlocked(repo_root: Path, payload: dict) -> dict:
     payload_out = {
         "mode": mode,
         "falsify_scope": scope,
+        "context_depth": depth,
         "models": [m.model_dump(mode="json") for m in registry.models],
     }
     path = config_path(repo_root)
