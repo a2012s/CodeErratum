@@ -959,6 +959,57 @@ def test_clustering_keeps_two_distinct_issues_on_the_same_line():
     assert len(merged) == 2
 
 
+def test_clustering_merges_same_defect_reported_far_apart_in_one_file():
+    """A defect re-reported at another place in the file is still one defect.
+
+    Local merging stops at ±3 lines, so these two used to survive as separate
+    findings and both counted in the ledger.
+    """
+    from codeerratum.review.aggregator import cluster_findings
+
+    first = _finding(10)
+    second = _finding(120)
+    first.claim = "枚举转换抛 ValueError 未被捕获，整单元评审失败"
+    second.claim = "枚举转换抛 ValueError 未被捕获，整单元评审中断"
+    first.detail = second.detail = "DefectCategory(value) 在非法取值时抛 ValueError，未被转换捕获"
+    first.source_models, second.source_models = [], []
+    merged, _ = cluster_findings({"m1": [first], "m2": [second]})
+    assert len(merged) == 1
+    assert set(merged[0].source_models) == {"m1", "m2"}
+
+
+def test_clustering_keeps_same_wording_far_apart_when_details_disagree():
+    """Identical claim text at two distant functions is two findings.
+
+    "缺少空值校验" reported at line 10 and line 120 with different explanations
+    describes two different bugs; merging on wording alone silently drops one.
+    """
+    from codeerratum.review.aggregator import cluster_findings
+
+    first = _finding(10)
+    second = _finding(120)
+    first.claim = second.claim = "缺少空值校验"
+    first.detail = "parse_user 缺少入参校验，payload 为 None 时崩溃"
+    second.detail = "render_page 拼接模板前未检查 template"
+    first.source_models, second.source_models = [], []
+    merged, _ = cluster_findings({"m1": [first], "m2": [second]})
+    assert len(merged) == 2
+
+
+def test_clustering_keeps_weak_overlap_far_apart():
+    """Far apart, the local 0.35 threshold is not enough — only the strict bar."""
+    from codeerratum.review.aggregator import cluster_findings, jaccard
+
+    first = _finding(10)
+    second = _finding(50)
+    first.claim = "返回值未判空导致崩溃"
+    second.claim = "返回值未校验导致注入"
+    assert 0.35 <= jaccard(first.claim, second.claim) < 0.5
+    first.source_models, second.source_models = [], []
+    merged, _ = cluster_findings({"m1": [first], "m2": [second]})
+    assert len(merged) == 2
+
+
 def test_review_with_records_a_finished_unit_before_stop(monkeypatch):
     """Reverting the sink means cancellation throws away the only paid work."""
     import asyncio

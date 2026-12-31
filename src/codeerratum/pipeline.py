@@ -24,6 +24,7 @@ from pathlib import Path
 from .config import Config
 from .config_store import CONFIG_REL
 from .config_store import effective as effective_config
+from .evidence import missing_static_tools
 from .i18n import get_lang, t
 from .ingest import (
     DiffError,
@@ -752,6 +753,12 @@ def execute_review(
     # the user asked for — 332 units of 332 is a legitimate request.
     budget, how = _unit_budget(max_units, len(units))
     selected = prioritize(units)[:budget]
+    # A missing linter/type checker degrades to "no facts", which looks exactly
+    # like clean code. Say which tools were absent so an empty static_diags.json
+    # is not read as a clean bill of health.
+    missing_tools = missing_static_tools([u.primary_file for u in selected], repo_root)
+    if missing_tools:
+        announce(t("pipeline.static_tools_missing", tools=", ".join(missing_tools)))
     if len(units) > budget:
         announce(
             t(

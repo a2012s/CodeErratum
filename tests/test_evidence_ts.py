@@ -527,3 +527,62 @@ def test_known_facts_header_names_the_tools_that_ran():
     py = [StaticDiag(tool="ruff", file="m.py", line=1, code="E501", message="long")]
     assert "ruff" in known_facts_block(py)
     assert "mypy" not in known_facts_block(py)
+
+
+# ── Python static tools: mypy parsing and tool absence ───────────────────────
+
+
+def test_run_mypy_parses_codes_and_ignores_non_diagnostics(monkeypatch):
+    """mypy's error code lives in trailing brackets, not in the level column.
+
+    Reverting: the old split-based parser stored code="error" and kept the
+    bracketed code inside the message, so every mypy diag looked alike.
+    """
+    from codeerratum.evidence import static as static_mod
+
+    seen: list[list[str]] = []
+
+    def fake_run(cmd, cwd, timeout=120):
+        seen.append(cmd)
+        return static_mod.subprocess.CompletedProcess(
+            cmd,
+            1,
+            stdout=(
+                'a.py:3: error: Incompatible types in assignment (expression has type "str", '
+                'variable has type "int")  [assignment]\n'
+                "a.py:4: note: See https://mypy.readthedocs.io/en/stable/\n"
+                "a.py:9:5: warning: Unused result  [misc]\n"
+                "Found 2 errors in 1 file (checked 1 source file)\n"
+            ),
+            stderr="",
+        )
+
+    monkeypatch.setattr(static_mod, "_run", fake_run)
+    diags = static_mod.run_mypy("a.py", Path("/tmp/repo"))
+
+    assert len(diags) == 3
+    first = diags[0]
+    assert (first.tool, first.file, first.line) == ("mypy", "a.py", 3)
+    assert first.code == "assignment"
+    assert first.severity == "error"
+    assert "variable has type" in first.message
+    assert "[assignment]" not in first.message
+    assert (diags[1].severity, diags[1].code) == ("note", "")
+    assert (diags[2].severity, diags[2].code, diags[2].line) == ("warning", "misc", 9)
+    # --cache-dir keeps .mypy_cache out of the reviewed repo.
+    assert "--cache-dir" in seen[0]
+    assert "--follow-imports=silent" in seen[0]
+
+
+def test_missing_static_tools_names_absorbed_tools(monkeypatch, tmp_path):
+    from codeerratum.evidence import static as static_mod
+
+    monkeypatch.setattr(static_mod, "_tool_available", lambda name: name == "ruff")
+    assert static_mod.missing_static_tools(["a.py"], tmp_path) == ["mypy"]
+
+    (tmp_path / "package.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(static_mod, "_find_node_tool", lambda name, root: None)
+    assert static_mod.missing_static_tools(["src/a.ts"], tmp_path) == ["tsc", "eslint"]
+    # no package.json -> the TS path never ran, so it is not "missing"
+    monkeypatch.setattr(static_mod, "_tool_available", lambda name: True)
+    assert static_mod.missing_static_tools(["README.md"], tmp_path) == []

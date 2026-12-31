@@ -7,12 +7,13 @@ because models show confirmation bias when asked to "verify" a presented claim.
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 from pydantic import BaseModel, Field, model_validator
 
 from ..models import Finding
-from ..providers import Completion, Provider
+from ..providers import Completion, Provider, Usage
 from .executor import language_directive
 
 PROMPT_PATH = Path(__file__).parent.parent / "prompts" / "falsify.md"
@@ -66,8 +67,23 @@ def should_falsify(finding: Finding) -> bool:
     return False
 
 
+_RETRY_NOTE = """
+# Retry with more context
+
+An earlier pass on this same claim answered `insufficient_context`. The
+context above now includes related definitions looked up in the repository
+and, where available, the code around the cited site. Re-judge the claim with
+this material. Answer `insufficient_context` again only if the missing piece
+is still genuinely absent — and name it in `reason`.
+"""
+
+
 def build_falsify_messages(
-    finding: Finding, context: str, known_facts: str, output_lang: str = ""
+    finding: Finding,
+    context: str,
+    known_facts: str,
+    output_lang: str = "",
+    retry: bool = False,
 ) -> list[dict[str, str]]:
     anchor = finding.anchors[0]
     prompt = _falsify_prompt().format(
@@ -78,6 +94,8 @@ def build_falsify_messages(
         context=context.rstrip("\n") or "(no additional context)",
         known_facts=known_facts.rstrip("\n") or "(none)",
     )
+    if retry:
+        prompt += _RETRY_NOTE
     # Language, unlike house rules, travels with the falsifier: a verdict the
     # reader cannot read destroys the independence it exists to provide.
     directive = language_directive(output_lang)
@@ -89,6 +107,23 @@ def build_falsify_messages(
     ]
 
 
+def _combine(first: Completion, second: Completion) -> Completion:
+    """One ledger row for a retried falsification, with both calls' cost."""
+    return Completion(
+        text=second.text,
+        parsed=second.parsed,
+        usage=Usage(
+            input_tokens=first.usage.input_tokens + second.usage.input_tokens,
+            output_tokens=first.usage.output_tokens + second.usage.output_tokens,
+            cached_tokens=first.usage.cached_tokens + second.usage.cached_tokens,
+        ),
+        raw_request_hash=second.raw_request_hash,
+        latency_ms=first.latency_ms + second.latency_ms,
+        finish_reason=second.finish_reason,
+        cached=first.cached and second.cached,
+    )
+
+
 async def falsify_finding(
     provider: Provider,
     model_id: str,
@@ -96,8 +131,15 @@ async def falsify_finding(
     context: str,
     known_facts: str,
     output_lang: str = "",
+    expand_context: Callable[[], Awaitable[str]] | None = None,
 ) -> tuple[LLMFalsify, Completion]:
-    """Run one falsification call. Caller decides how to apply the verdict."""
+    """Run one falsification call. Caller decides how to apply the verdict.
+
+    A verdict of ``insufficient_context`` means the falsifier lacked the code
+    it needed, not that the claim is dead. When ``expand_context`` is given
+    the call is retried exactly once with that larger context; the retry's
+    verdict is the one recorded, and both calls' tokens are reported.
+    """
     from ..i18n import get_lang
     from ..models.finding import Verdict
 
@@ -109,6 +151,23 @@ async def falsify_finding(
     )
     assert isinstance(completion.parsed, LLMFalsify)
     verdict = completion.parsed
+    if verdict.verdict == "insufficient_context" and expand_context is not None:
+        try:
+            wider = await expand_context() or ""
+        except Exception:  # noqa: BLE001 - the retry is best-effort enrichment
+            wider = ""
+        if wider.strip() and wider.strip() != context.strip():
+            retry_completion = await provider.complete(
+                model_id=model_id,
+                messages=build_falsify_messages(
+                    finding, wider, known_facts, output_lang, retry=True
+                ),
+                schema=LLMFalsify,
+                temperature=0.0,
+            )
+            assert isinstance(retry_completion.parsed, LLMFalsify)
+            verdict = retry_completion.parsed
+            completion = _combine(completion, retry_completion)
     role = {
         "refuted": "refute",
         "confirmed": "confirm",

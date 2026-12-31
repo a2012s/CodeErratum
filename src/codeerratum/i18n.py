@@ -388,6 +388,11 @@ MESSAGES: dict[str, tuple[str, str]] = {
         "{n} work order(s) synthesized from static tools: compiler/type errors on "
         "changed lines that no model mentioned, gated on hard evidence",
     ),
+    "pipeline.static_tools_missing": (
+        "静态工具缺失：{tools}（未安装，本次不会产出对应的已知事实或硬证据）",
+        "Static tools not installed: {tools}; they contribute no known facts or hard "
+        "evidence this run, so an empty static_diags.json may not mean the code is clean",
+    ),
     "pipeline.estimate": (
         "成本预估：{units} 个单元 × {seats} 席位 ≈ {tokens} tokens"
         "（输入侧下限，见 run 目录 estimate.json）",

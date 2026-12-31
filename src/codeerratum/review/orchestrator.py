@@ -18,7 +18,12 @@ from pathlib import Path
 
 import httpx
 
-from ..context import build_context
+from ..context import (
+    anchor_window,
+    build_context,
+    lookup_names,
+    related_definitions_block,
+)
 from ..evidence import collect_static, known_facts_block
 from ..i18n import t
 from ..models import Finding, FindingCollection, ModelRegistry, ModelSpec, ReviewUnit, Verdict
@@ -211,6 +216,41 @@ def _context_for(
         if part
     )
     return context, known_facts_block(diags)
+
+
+def _expanded_context_for(
+    finding: Finding,
+    unit: ReviewUnit,
+    repo_root: Path,
+    sources: dict[str, str] | None = None,
+) -> str:
+    """Larger context for a falsifier retry after ``insufficient_context``.
+
+    The review prompt shows the enclosing symbol and its callers only, so a
+    claim about a helper, a sibling function, or a non-Python file (where no
+    enclosing symbol is parsed at all) makes the falsifier abstain. This adds
+    the anchor's own window when there is no enclosing symbol, plus the
+    definitions of the symbols the claim names or the enclosing code calls.
+    """
+    ctx = build_context(unit, repo_root, sources)
+    parts: list[str] = []
+    enclosing = ctx.get("enclosing") or ""
+    anchor = finding.anchors[0] if finding.anchors else None
+    if enclosing:
+        parts.append(enclosing)
+    elif anchor is not None:
+        window = anchor_window(unit, anchor.start_line, anchor.end_line, repo_root, sources)
+        if window:
+            parts.append(window)
+    callers = ctx.get("callers") or []
+    if callers:
+        parts.append(render_callers(callers, ctx.get("caller_snippets")))
+    code_text = enclosing or (anchor.snippet if anchor is not None else "")
+    names = lookup_names(f"{finding.claim}\n{finding.detail or ''}", code_text)
+    definitions = related_definitions_block(names, repo_root, sources)
+    if definitions:
+        parts.append("相关符号定义（仓库内按名检索）：\n" + definitions)
+    return "\n\n".join(part for part in parts if part)
 
 
 async def _review_with(
@@ -946,11 +986,29 @@ async def run_review(
                         break
             if chosen_provider is None:
                 return  # every reviewer reported it and no spare model — leave agreement as-is
+            retry_state = {"used": False}
+
+            async def _expand() -> str:
+                # Only paid when the falsifier answers insufficient_context, and
+                # off the event loop: build_context runs a project-wide search.
+                retry_state["used"] = True
+                if source_unit is None:
+                    return context
+                return await asyncio.to_thread(
+                    _expanded_context_for, f, source_unit, repo_root, sources
+                )
+
             async with falsify_gate:
                 try:
                     falsify_task = asyncio.create_task(
                         falsify_finding(
-                            chosen_provider, chosen_model, f, context, facts, output_lang
+                            chosen_provider,
+                            chosen_model,
+                            f,
+                            context,
+                            facts,
+                            output_lang,
+                            expand_context=_expand,
                         )
                     )
                     active.add(falsify_task)
@@ -964,6 +1022,8 @@ async def run_review(
                         "latency_ms": completion.latency_ms,
                         "usage": completion.usage.model_dump(),
                     }
+                    if retry_state["used"]:
+                        call["falsify_retry"] = True
                     all_calls.append(call)
                     # Mirror into the partial sink so a stop landing in this
                     # phase still reports the calls (and tokens) it consumed.

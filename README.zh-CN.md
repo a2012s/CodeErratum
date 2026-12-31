@@ -37,7 +37,7 @@
 ## 当前状态
 
 - **第一至七期已实现并通过测试**（完整回归套件 + 真实 HTTP 端到端验证 + CI）
-- 可用命令：`review`（出工单）/ `delegate-prepare` + `delegate-commit`（零配置审查，用宿主 agent 自己的模型）/ `pr`（贴到 PR）/ `pr-collect`（回收 PR 侧裁决）/ `docs`（模块文档与签名漂移）/ `mcp`（给 agent 用的 stdio 服务）/ `ui`（本地图形界面）/ `desktop` / `accept` / `reject` / `reconcile`（回收执行结果）/ `resume`（续跑）/ `eval`（离线评测）/ `suggest-rules`（驳回模式转候选规范）/ `regress`（accepted 真 bug 转回归用例与规则）/ `escape` + `escape-close`（逃逸缺陷登记与闭环）/ `stats` / `compare`
+- 可用命令：`review`（出工单）/ `delegate-prepare` + `delegate-commit`（零配置审查，用宿主 agent 自己的模型）/ `pr`（贴到 PR）/ `pr-collect`（回收 PR 侧裁决）/ `docs`（模块文档与签名漂移）/ `mcp`（给 agent 用的 stdio 服务）/ `ui`（本地图形界面）/ `desktop` / `triage`（逐条列出待裁决 finding）/ `accept` / `reject` / `reconcile`（回收执行结果）/ `resume`（续跑）/ `eval`（离线评测）/ `suggest-rules`（驳回模式转候选规范）/ `regress`（accepted 真 bug 转回归用例与规则）/ `escape` + `escape-close`（逃逸缺陷登记与闭环）/ `stats` / `compare`
 - 实现语言 Python ≥3.11；Python 走符号级审查，其他语言走文件级；OpenAI 兼容 provider（云端或本地）；correctness 视角
 - 三种审查模式：`quick`（单模型）/ `dual`（双模型+证伪）/ `committee`（三模型）
 - 不依赖 Docker；单模型三环境变量即可跑通（含本地 Ollama），多模型用 JSON 配置
@@ -134,7 +134,7 @@ export CODEERRATUM_MODE=dual
 codeerratum review --diff HEAD~1 -o erratumReview.md
 ```
 
-异构判据是锁定版本的 `model_id`：`qwen3.8-flash` 与 `qwen4-max-preview` 算两个独立评审者（版本侧重点不同）。相同 `model_id` 重复配置会被拒绝。`family` 仅是展示/报告标签，留空按 model_id 前缀推断，不影响能否同席。证伪轮优先用未参与审查的空闲模型；没有空闲模型时，在评审者之间交叉证伪（发现由谁提出，就换另一个没提过的模型来推翻）。
+异构判据是锁定版本的 `model_id`：`qwen3.8-flash` 与 `qwen4-max-preview` 算两个独立评审者（版本侧重点不同）。相同 `model_id` 重复配置会被拒绝。`family` 仅是展示/报告标签，留空按 model_id 前缀推断，不影响能否同席。证伪轮优先用未参与审查的空闲模型；没有空闲模型时，在评审者之间交叉证伪（发现由谁提出，就换另一个没提过的模型来推翻）。证伪者给出 `insufficient_context` 时，会带着**扩大的上下文**重试一次：按名从仓库检索 finding 提到的或被调用符号的定义，非 Python 文件（HTML/JS）再补上锚点附近的代码窗口——两次调用的 token 合并记账，重试结论覆盖原弃权。同一文件里不同行重复报出的同一缺陷（结论与说明都高度一致）会合并为一条。
 如果这段代码是某个模型写的，用 `--author-model <model_id>` 把它排除出审查席位（设计底线第 1 条）。
 
 超时按「连接」和「读取」分开算：连接 10s（端点挂死就别等了），读取默认 240s，可用 `CODEERRATUM_READ_TIMEOUT` 调（推理型模型建议 420）。240s 不是拍的——生成上限 8192 token、实测约 50 token/s，满长度需要 ~165s，过去统一 120s 等于把长答案掐死。读取超时只重试 1 次：对端已经安静了一整窗，再等一整窗通常只是多花时间与输入费用；429/5xx 与连接错误重试 3 次，并且在对方给了 `Retry-After` 时按它退避（上限 30s）。
@@ -143,7 +143,7 @@ codeerratum review --diff HEAD~1 -o erratumReview.md
 
 不花 token 就能看到真实格式的产物：[`examples/sample-review.md`](examples/sample-review.md)——格式是真的，内容来自仓库自带的假模型端点。
 双模型下报告分三区：**独有发现**（仅一家报出，最值得看）/ **冲突区**（意见相反，待人工裁决）/ **共识区**。
-审查后反馈：`codeerratum accept <finding_id>` / `codeerratum reject <finding_id> --reason "..."`，`codeerratum stats` 看采纳率，`codeerratum compare` 看各模型独有发现数与实测画像。执行方 AI 填完工单末尾的《执行结果》表后，用 `codeerratum reconcile erratumReview.md` 直接把结果回填到同一个数据库：`已修复` / `部分修复` 记为采纳，`误报` / `不适用` / `跳过` 记为驳回，`未修复` / `待处理` 保持 open，不污染采纳率；`--dry-run` 可先看映射结果。所有命令在仓库任意子目录执行都指向同一个数据库。
+审查后反馈：先看清单再裁决——`codeerratum triage` 按严重度列出待裁决 finding（`--status` / `--severity` / `--run` / `--offset` / `--json`），`codeerratum accept <finding_id>` / `codeerratum reject <finding_id> --reason "..."` 记录裁决，`codeerratum stats` 看采纳率，`codeerratum compare` 看各模型独有发现数与实测画像。id 前缀撞车时 `accept`/`reject` 会报错要求更长的前缀，不再静默取第一条。执行方 AI 填完工单末尾的《执行结果》表后，用 `codeerratum reconcile erratumReview.md` 直接把结果回填到同一个数据库：`已修复` / `部分修复` 记为采纳，`误报` / `不适用` / `跳过` 记为驳回，`未修复` / `待处理` 保持 open，不污染采纳率；`--dry-run` 可先看映射结果。所有命令在仓库任意子目录执行都指向同一个数据库。
 
 ### 成本、续跑与复用
 
@@ -164,10 +164,12 @@ codeerratum review --diff HEAD~1 -o erratumReview.md
 
 ### 静态证据
 
-工单里的「已知事实」区块不是模型说的，是工具说的：Python 走 `ruff` + `mypy`，
+工单里的「已知事实」区块不是模型说的，是工具说的：Python 走 `ruff` + `mypy`（`mypy` 随包安装，首次即生效），
 TypeScript / JavaScript（`.ts/.tsx/.js/.jsx/.mjs/.cjs`）走 `tsc` + `eslint`。两者都
-仓库本地优先（`node_modules/.bin`），其次 PATH，都没装就静默降级——绝不 `npm install`、
-绝不联网、绝不让审查因为缺工具而失败。没有 `package.json` 的仓库不会启动 TS 路径；
+仓库本地优先（`node_modules/.bin`），其次 PATH，都没装就降级——绝不 `npm install`、
+绝不联网、绝不让审查因为缺工具而失败。缺失的工具会写进报告说明，避免把「工具没装」误读成
+「代码很干净」；`mypy` 的缓存目录指向系统临时目录，不会在用户仓库里留下 `.mypy_cache`。
+没有 `package.json` 的仓库不会启动 TS 路径；
 `tsc` 是整项目编译，因此按仓库记忆并加仓库级锁，并行单元排队而不是同开 N 个编译进程。
 
 ### 项目规范（可选）

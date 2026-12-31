@@ -21,6 +21,21 @@
   CLI `escape --source` 忽略大小写、`regress --min` 限制 2–100、空白 `--tests-dir`
   视为未提供，`stats` 展示逃逸来源分布；逃逸登记对完全相同的记录幂等，空白的
   rule/regression 不会把缺陷伪造成已闭合。
+- **证伪 abstain 重试**：证伪者回 `insufficient_context` 时，用扩大后的上下文再试一次——
+  按名从仓库索引 finding 提到的 / enclosing 代码调用的符号定义（Python AST + JS/HTML
+  正则，总量封顶），非 Python 文件（HTML/JS）补上锚点附近的行窗口；两次调用 token 合并
+  记账并在 calls 里标 `falsify_retry`，重试结论覆盖原弃权。实测上一轮 242 条弃权 finding
+  全部能拿到新增上下文（231 条命中定义，11 条拿到窗口）。
+- **跨锚点重复归并**：同一文件里相距 >3 行的 finding，claim Jaccard ≥0.5 且两份 detail
+  也一致（≥0.2，双方都有 detail 时）即合并；实测上一轮 327 条里 10 组、11 条被归并。
+- **静态证据链路补洞**：`mypy` 随包安装（此前未安装，`static_diags.json` 为 0 时
+  ruff 只是仓库本就干净、mypy 从未运行）；修正 mypy 输出解析（错误码取尾部方括号、
+  note/warning 分级）与 `--cache-dir` 指向临时目录、并发限制 2；报告 notes 新增缺失
+  静态工具的提示，避免把「工具没装」误读为「代码干净」。
+- **triage 裁决入口**：新增 `codeerratum triage`（按严重度排序，`--status` / `--severity`
+  / `--run` / `--limit` / `--offset` / `--json`），配套 `ReviewStore.list_findings`；
+  `accept` / `reject` 改走 `resolve_finding`，前缀歧义时列出候选 id 报错而不是静默取第一条，
+  并支持 `--repo`。
 
 ## [0.8.2] — 2026-12-31
 

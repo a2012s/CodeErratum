@@ -37,7 +37,7 @@ Success criterion: sample 10 findings at random; at least 7 must be executed cor
 ## Status
 
 - **Phases 1–7 implemented and tested** (full regression suite + real-HTTP end-to-end + CI)
-- Commands: `review` (write the work order) / `delegate-prepare` + `delegate-commit` (zero-config review driven by the host agent's own model) / `pr` (post to a pull request) / `pr-collect` (read maintainer verdicts back off a PR) / `docs` (module map + signature drift) / `mcp` (stdio server for coding agents) / `ui` (local web UI) / `desktop` / `accept` / `reject` / `reconcile` (collect execution outcomes) / `resume` (continue a run without re-paying) / `eval` (offline scoring) / `suggest-rules` (rejection patterns → candidate rules) / `regress` (accepted bugs → regression cases & rules) / `escape` + `escape-close` (escaped defect ledger & closure) / `stats` / `compare`
+- Commands: `review` (write the work order) / `delegate-prepare` + `delegate-commit` (zero-config review driven by the host agent's own model) / `pr` (post to a pull request) / `pr-collect` (read maintainer verdicts back off a PR) / `docs` (module map + signature drift) / `mcp` (stdio server for coding agents) / `ui` (local web UI) / `desktop` / `triage` (list findings awaiting a verdict) / `accept` / `reject` / `reconcile` (collect execution outcomes) / `resume` (continue a run without re-paying) / `eval` (offline scoring) / `suggest-rules` (rejection patterns → candidate rules) / `regress` (accepted bugs → regression cases & rules) / `escape` + `escape-close` (escaped defect ledger & closure) / `stats` / `compare`
 - Written in Python ≥3.11; symbol-level review for Python, file-level for everything else; any OpenAI-compatible provider (cloud or local); `correctness` lens
 - Three review modes: `quick` (single model) / `dual` (two models + falsification) / `committee` (three models)
 - No Docker. Three environment variables get a single model running — including a local Ollama endpoint; multi-model uses one JSON config
@@ -134,7 +134,7 @@ export CODEERRATUM_MODE=dual
 codeerratum review --diff HEAD~1 -o erratumReview.md
 ```
 
-The pinned `model_id` is the heterogeneity test: `qwen3.8-flash` and `qwen4-max-preview` are two reviewers even though they share a vendor, because versions have different emphases. Duplicate `model_id`s are rejected. `family` is only a display/report label (derived from the id prefix when blank) and never gates reviewer selection. The falsification round prefers a spare model not used as a reviewer; without one, reviewers cross-falsify findings they did not assert. If a model wrote the code, pass `--author-model <model_id>` to keep it out of the reviewer seats (design invariant #1).
+The pinned `model_id` is the heterogeneity test: `qwen3.8-flash` and `qwen4-max-preview` are two reviewers even though they share a vendor, because versions have different emphases. Duplicate `model_id`s are rejected. `family` is only a display/report label (derived from the id prefix when blank) and never gates reviewer selection. The falsification round prefers a spare model not used as a reviewer; without one, reviewers cross-falsify findings they did not assert. When the falsifier answers `insufficient_context`, it is retried once with **larger context**: definitions of symbols the claim names or the enclosing code calls, looked up by name across the repo, plus a window around the cited line for non-Python files (HTML/JS) that have no parsed enclosing symbol — both calls' tokens land in one ledger row and the retry's verdict replaces the abstain. The same defect re-reported at another line of the same file (claim and detail both highly consistent) is merged into one finding. If a model wrote the code, pass `--author-model <model_id>` to keep it out of the reviewer seats (design invariant #1).
 
 Hand the resulting `erratumReview.md` to Claude Code / Cursor / Cline. Every run leaves traceable artifacts in `.codeerratum/runs/<run_id>/` (`input.diff`, `units.json`, `calls.json`, `findings.json`, `static_diags.json`); the feedback database sits in the same directory and never pollutes your working tree.
 
@@ -161,7 +161,7 @@ Rules are **appended, never substituted**. They land in a `<house_rules>` block 
 
 The cap is 4000 characters; anything longer is truncated and the truncation is stated in the report. The rules actually used are recorded as a 12-char sha256 in both `erratumReview.md` and `findings.json`, so when two runs over the same diff disagree you can tell whether the prompt changed. The falsification round deliberately does **not** receive project rules — a falsifier that has absorbed your conventions stops being an independent check.
 
-Feedback after a review: `codeerratum accept <finding_id>`, `codeerratum reject <finding_id> --reason "..."`, `codeerratum stats` for the acceptance rate, `codeerratum compare` for per-model unique-finding counts and measured profiles. To close the loop without retyping, `codeerratum reconcile erratumReview.md` reads the executor's filled `执行结果` table back into the same database (`已修复`/`部分修复` become accepted, `误报`/`不适用`/`跳过` become rejected, unresolved rows stay open). Use `--dry-run` to inspect the mapping first. Every command resolves to the same database from any subdirectory of the repo.
+Feedback after a review: list what is waiting first — `codeerratum triage` orders open findings by severity (`--status`, `--severity`, `--run`, `--offset`, `--json`) — then `codeerratum accept <finding_id>`, `codeerratum reject <finding_id> --reason "..."`, `codeerratum stats` for the acceptance rate, `codeerratum compare` for per-model unique-finding counts and measured profiles. An ambiguous id prefix now makes `accept`/`reject` fail with the matching ids instead of silently taking the first one. To close the loop without retyping, `codeerratum reconcile erratumReview.md` reads the executor's filled `执行结果` table back into the same database (`已修复`/`部分修复` become accepted, `误报`/`不适用`/`跳过` become rejected, unresolved rows stay open). Use `--dry-run` to inspect the mapping first. Every command resolves to the same database from any subdirectory of the repo.
 
 ### Cost, checkpoints and reuse
 
@@ -193,10 +193,14 @@ totals stay honest. `CODEERRATUM_UNIT_CACHE=0` disables it.
 ### Static evidence
 
 The `known facts` block in a work order comes from tools, not from the model: `ruff` +
-`mypy` for Python, `tsc` + `eslint` for TypeScript / JavaScript
+`mypy` for Python (`mypy` ships as a dependency, so type facts are on by default), `tsc` +
+`eslint` for TypeScript / JavaScript
 (`.ts/.tsx/.js/.jsx/.mjs/.cjs`). Both prefer repo-local binaries (`node_modules/.bin`) over
-`PATH` and degrade silently when neither exists — never `npm install`, never the network,
-never a failed review. A repository without `package.json` does not start the TS path at all,
+`PATH` and degrade when neither exists — never `npm install`, never the network,
+never a failed review. A missing tool is named in the report notes, so an empty
+`static_diags.json` is not mistaken for clean code; `mypy`'s cache directory lives under
+the system temp dir and never leaves `.mypy_cache` in your repository. A repository
+without `package.json` does not start the TS path at all,
 and because `tsc` compiles the whole project its output is memoised per repository behind a
 repository-level lock: parallel units queue instead of spawning N compilers.
 

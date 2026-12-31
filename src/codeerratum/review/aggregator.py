@@ -21,6 +21,16 @@ from ..models.finding import Agreement, Finding, Verdict
 # agreement on one line needs near-identical wording instead.
 SAME_LINE_CROSS_CATEGORY_THRESHOLD = 0.8
 
+# The same defect re-reported at another place in the file (a different line in
+# the same function, or a neighbouring function on the same call path) used to
+# survive as a second finding: local merging only looks ±3 lines. Positional
+# evidence is gone out there, so the bar is much stricter than the local 0.35:
+# near-identical claim wording, and the two explanations must not contradict
+# each other. Wording alone is not enough — "缺少空值校验" at two separate
+# functions is two findings, not one.
+CROSS_ANCHOR_THRESHOLD = 0.5
+CROSS_ANCHOR_DETAIL_THRESHOLD = 0.2
+
 _TOKEN_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*|[\u4e00-\u9fff]")
 
 
@@ -59,17 +69,25 @@ def cluster_key(f: Finding) -> str:
 
 
 def same_issue(a: Finding, b: Finding, threshold: float = 0.35, max_line_gap: int = 3) -> bool:
-    """Level 2: same file AND (same line + same label, or nearby + wording overlap).
+    """Level 2: same file AND (same line + same label, or wording overlap).
 
-    Same line with different categories still needs wording overlap: two distinct
-    bugs can share a line, and the old ``gap == 0 -> True`` merged them into one
-    finding, silently deleting one of the two.
+    Inside ``max_line_gap`` the line distance is part of the evidence: same
+    line with the same label merges outright, same line across labels needs
+    near-identical wording, nearby lines need moderate wording overlap.
+
+    Beyond ``max_line_gap`` only the wording is left, so the threshold rises to
+    ``CROSS_ANCHOR_THRESHOLD`` and the supporting details must agree too when
+    both reports have one.
     """
     if cluster_key(a) != cluster_key(b):
         return False
     gap = abs(a.anchors[0].start_line - b.anchors[0].start_line)
     if gap > max_line_gap:
-        return False
+        if jaccard(a.claim, b.claim) < CROSS_ANCHOR_THRESHOLD:
+            return False
+        if a.detail and b.detail and jaccard(a.detail, b.detail) < CROSS_ANCHOR_DETAIL_THRESHOLD:
+            return False
+        return True
     if gap == 0 and a.category == b.category:
         # Same anchor, same label: models agree on the issue even when the
         # wording differs. Only within one category, though.

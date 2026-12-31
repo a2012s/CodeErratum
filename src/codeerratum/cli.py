@@ -939,18 +939,79 @@ def desktop(
 
 
 @app.command()
-def accept(finding_prefix: str = typer.Argument(..., help="Finding id prefix to accept")) -> None:
-    """Mark a finding as accepted (true positive)."""
+def triage(
+    status: str = typer.Option("open", "--status", "-s", help="open | accepted | rejected | all"),
+    run: str = typer.Option("", "--run", help="只列某次运行（run id 前缀）"),
+    severity: str = typer.Option("", "--severity", help="只列某严重度：P0/P1/P2/P3"),
+    limit: int = typer.Option(10, "--limit", "-n", min=1, max=100, help="每页条数"),
+    offset: int = typer.Option(0, "--offset", min=0, help="跳过前 N 条"),
+    as_json: bool = typer.Option(False, "--json", help="输出机器可读 JSON"),
+    repo: Path = typer.Option(Path("."), "--repo", help="仓库根目录"),
+) -> None:
+    """逐条列出 finding 供人工裁决（配合 accept / reject）。"""
+    want_status = status.strip().lower()
+    if want_status not in ("open", "accepted", "rejected", "all"):
+        console.print("[red]--status 只能是 open / accepted / rejected / all[/red]")
+        raise typer.Exit(2)
+    want_severity = severity.strip().upper()
+    if want_severity and want_severity not in ("P0", "P1", "P2", "P3"):
+        console.print("[red]--severity 只能是 P0 / P1 / P2 / P3[/red]")
+        raise typer.Exit(2)
     try:
-        store = _store(find_repo_root(Path(".")))
-        found = store.find_finding(finding_prefix)
+        store = _store(_resolve_repo_or_exit(repo))
+        rows, total = store.list_findings(
+            status=want_status,
+            run_id=run,
+            severity=want_severity,
+            limit=limit,
+            offset=offset,
+        )
     except (sqlite3.Error, OSError) as exc:
         console.print(f"[red]feedback store unavailable: {exc}[/red]")
         raise typer.Exit(1) from exc
-    if not found:
-        console.print(f"[red]No finding starts with {finding_prefix}[/red]")
+
+    if as_json:
+        # typer.echo, not console.print: Rich soft-wrap would corrupt the JSON.
+        typer.echo(
+            json.dumps(
+                {"total": total, "offset": offset, "limit": limit, "items": rows},
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+        return
+    if total == 0:
+        console.print(f"[yellow]没有符合条件的发现（status={want_status}）。[/yellow]")
+        return
+    for row in rows:
+        claim = " ".join(str(row.get("claim") or "").split())[:60]
+        console.print(
+            f"{row['id'][:12]}  {str(row.get('severity') or '?'):<3} "
+            f"{str(row.get('category') or '-'):<20} {str(row.get('file') or '-'):<36} {claim}"
+        )
+    shown_to = offset + len(rows)
+    console.print(
+        f"[dim]第 {offset + 1}–{shown_to} 条 / 共 {total} 条（status={want_status}）；"
+        f"用 accept <id前缀> / reject <id前缀> --reason ... 裁决，"
+        f"翻页用 --offset {shown_to}[/dim]"
+    )
+
+
+@app.command()
+def accept(
+    finding_prefix: str = typer.Argument(..., help="Finding id prefix to accept"),
+    repo: Path = typer.Option(Path("."), "--repo", help="Repository root"),
+) -> None:
+    """Mark a finding as accepted (true positive)."""
+    try:
+        store = _store(_resolve_repo_or_exit(repo))
+        f, problem = store.resolve_finding(finding_prefix)
+    except (sqlite3.Error, OSError) as exc:
+        console.print(f"[red]feedback store unavailable: {exc}[/red]")
+        raise typer.Exit(1) from exc
+    if f is None:
+        console.print(f"[red]{problem or f'No finding starts with {finding_prefix}'}[/red]")
         raise typer.Exit(1)
-    f = found[0]
     store.set_status(f["id"], "accepted")
     console.print(f"[green]Accepted {f['id'][:12]}: {f['claim']}[/green]")
 
@@ -959,18 +1020,18 @@ def accept(finding_prefix: str = typer.Argument(..., help="Finding id prefix to 
 def reject(
     finding_prefix: str = typer.Argument(..., help="Finding id prefix to reject"),
     reason: str = typer.Option("", "--reason", "-r", help="Why it is a false positive"),
+    repo: Path = typer.Option(Path("."), "--repo", help="Repository root"),
 ) -> None:
     """Mark a finding as rejected (false positive) with a reason."""
     try:
-        store = _store(find_repo_root(Path(".")))
-        found = store.find_finding(finding_prefix)
+        store = _store(_resolve_repo_or_exit(repo))
+        f, problem = store.resolve_finding(finding_prefix)
     except (sqlite3.Error, OSError) as exc:
         console.print(f"[red]feedback store unavailable: {exc}[/red]")
         raise typer.Exit(1) from exc
-    if not found:
-        console.print(f"[red]No finding starts with {finding_prefix}[/red]")
+    if f is None:
+        console.print(f"[red]{problem or f'No finding starts with {finding_prefix}'}[/red]")
         raise typer.Exit(1)
-    f = found[0]
     store.set_status(f["id"], "rejected", reason)
     console.print(f"[yellow]Rejected {f['id'][:12]}: {f['claim']}[/yellow]")
 

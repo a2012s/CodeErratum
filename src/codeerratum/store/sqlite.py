@@ -512,6 +512,45 @@ class ReviewStore:
             ).fetchall()
             return [dict(r) for r in rows]
 
+    def list_findings(
+        self,
+        status: str = "open",
+        run_id: str = "",
+        severity: str = "",
+        limit: int = 10,
+        offset: int = 0,
+    ) -> tuple[list[dict], int]:
+        """One page of findings for human triage, plus the total matching count.
+
+        Ordered by severity first (P0 before P3) so the page a reviewer sees is
+        the one that matters, not just the newest. ``status='all'`` disables the
+        status filter; ``run_id`` matches by prefix because run ids are short.
+        """
+        clauses: list[str] = []
+        args: list = []
+        wanted = status.strip().lower()
+        if wanted and wanted != "all":
+            clauses.append("status = ?")
+            args.append(wanted)
+        if run_id.strip():
+            clauses.append("run_id LIKE ?")
+            args.append(run_id.strip() + "%")
+        if severity.strip():
+            clauses.append("severity = ?")
+            args.append(severity.strip().upper())
+        where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+        order = (
+            " ORDER BY CASE severity WHEN 'P0' THEN 0 WHEN 'P1' THEN 1"
+            " WHEN 'P2' THEN 2 WHEN 'P3' THEN 3 ELSE 4 END, created_at DESC, id"
+        )
+        with self._conn() as conn:
+            total = conn.execute(f"SELECT COUNT(*) FROM findings{where}", tuple(args)).fetchone()[0]
+            rows = conn.execute(
+                f"SELECT * FROM findings{where}{order} LIMIT ? OFFSET ?",
+                (*args, limit, offset),
+            ).fetchall()
+        return [dict(row) for row in rows], int(total)
+
     def resolve_finding(self, raw_id: str) -> tuple[dict | None, str | None]:
         """Resolve an exact id or a unique prefix without guessing between matches."""
         finding_id = raw_id.strip().lower()

@@ -436,3 +436,87 @@ async def test_tiered_verifier_failure_becomes_a_machine_drop(repo, monkeypatch)
     assert collection.comparison["verified_units"] >= len(verify_errors)
     # the scanner's work survives: a broken verifier must not erase its findings
     assert collection.findings, "scanner findings must not be dropped when the verifier fails"
+
+
+class AbstainThenConfirmStub(ReviewStub):
+    """Falsifier that lacks context on the first pass, then confirms a retry."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.falsify_prompts: list[str] = []
+
+    async def complete(self, model_id, messages, schema, temperature=0.0, max_tokens=2048):
+        if schema is FalsifySchema:
+            self.falsify_prompts.append(messages[0]["content"])
+            if len(self.falsify_prompts) == 1:
+                result = FalsifySchema(verdict="insufficient_context", reason="缺少 compute 的实现")
+            else:
+                result = FalsifySchema(verdict="confirmed", reason="看到 compute 实现后无法反驳")
+            return Completion(
+                text=json.dumps(result.model_dump(mode="json")),
+                parsed=result,
+                usage=Usage(input_tokens=10, output_tokens=5),
+                raw_request_hash="stub-falsify",
+                latency_ms=1,
+            )
+        return await super().complete(
+            model_id, messages, schema, temperature=temperature, max_tokens=max_tokens
+        )
+
+
+@pytest.mark.asyncio
+async def test_falsify_abstain_retries_with_related_definitions(repo, monkeypatch):
+    """An abstain is a request for context, not a final verdict.
+
+    The retry runs once with the definition of the helper the claim depends
+    on; the retry's verdict replaces the abstain and both calls' tokens land
+    in one falsify ledger row.
+    """
+    from codeerratum.ingest import get_diff, split_diff
+
+    (repo / "helper.py").write_text("def compute(x):\n    return x[0]\n", encoding="utf-8")
+    (repo / "m.py").write_text("def foo():\n    return compute(None)\n", encoding="utf-8")
+    units = split_diff(get_diff("HEAD", repo), repo)
+    lines = (repo / "m.py").read_text().splitlines(keepends=True)
+    real_line = next(i for i, line in enumerate(lines, 1) if "compute" in line)
+    snippet = lines[real_line - 1]
+
+    registry = ModelRegistry(
+        models=[
+            ModelSpec(model_id="gpt-4o-x", base_url="http://a", family="openai"),
+            ModelSpec(model_id="claude-3-x", base_url="http://b", family="anthropic"),
+            ModelSpec(model_id="deepseek-chat", base_url="http://c", family="deepseek"),
+        ]
+    )
+    stubs = {
+        "gpt-4o-x": ReviewStub(
+            "gpt-4o-x", "openai", real_line, snippet, "compute 缺少判空导致崩溃"
+        ),
+        "claude-3-x": ReviewStub(
+            "claude-3-x", "anthropic", real_line, snippet, "compute 缺少判空导致崩溃"
+        ),
+        "deepseek-chat": AbstainThenConfirmStub(
+            "deepseek-chat", "deepseek", real_line, snippet, "unused"
+        ),
+    }
+    monkeypatch.setattr(orch, "_make_provider", lambda spec: stubs[spec.model_id])
+
+    collection, calls, _ = await run_review(
+        registry, "dual", units, repo, "run-falsify-retry", author_model=None
+    )
+
+    assert len(collection.findings) == 1
+    finding = collection.findings[0]
+    verdicts = [(v.model_id, v.role) for v in finding.verdicts]
+    assert ("deepseek-chat", "confirm") in verdicts
+    assert ("deepseek-chat", "abstain") not in verdicts
+
+    falsifier = stubs["deepseek-chat"]
+    assert len(falsifier.falsify_prompts) == 2
+    assert "def compute" not in falsifier.falsify_prompts[0]
+    assert "def compute" in falsifier.falsify_prompts[1]
+
+    falsify_calls = [c for c in calls if c.get("role") == "falsify"]
+    assert len(falsify_calls) == 1
+    assert falsify_calls[0].get("falsify_retry") is True
+    assert falsify_calls[0]["usage"]["input_tokens"] == 20

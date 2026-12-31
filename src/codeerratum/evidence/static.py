@@ -14,13 +14,16 @@ first (node_modules/.bin), then PATH, gracefully degraded when missing.
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -125,24 +128,89 @@ def run_ruff(path: str, cwd) -> list[StaticDiag]:
 
 
 def run_mypy(path: str, cwd) -> list[StaticDiag]:
-    result = _run([*_mypy_base(), "--no-error-summary", str(path)], cwd)
+    """Run mypy on one file and parse its diagnostics.
+
+    Two details matter beyond the obvious:
+      - ``--cache-dir`` points at a temp directory keyed by repo, never the
+        reviewed repo itself: a review must not leave ``.mypy_cache`` in the
+        user's working tree.
+      - mypy is CPU-heavy and was spawning once per changed file in parallel
+        worker threads; a small gate keeps a 20-file diff from starting 20
+        simultaneous compiles.
+    """
+    cmd = [
+        *_mypy_base(),
+        "--no-error-summary",
+        "--follow-imports=silent",
+        "--hide-error-context",
+        "--cache-dir",
+        str(_mypy_cache_dir(cwd)),
+        str(path),
+    ]
+    with _MYPY_GATE:
+        result = _run(cmd, cwd)
     if result is None:
         return []
-    diags = []
+    diags: list[StaticDiag] = []
     for line in result.stdout.splitlines():
-        parts = line.split(":", 3)
-        if len(parts) >= 4 and parts[1].isdigit():
-            diags.append(
-                StaticDiag(
-                    tool="mypy",
-                    file=parts[0],
-                    line=int(parts[1]),
-                    code=parts[2].strip(),
-                    message=parts[3].strip(),
-                    severity=parts[2].strip() or "error",
-                )
+        match = _MYPY_LINE_RE.match(line)
+        if not match:
+            continue
+        message = match.group("msg").strip()
+        code = ""
+        code_match = _MYPY_CODE_RE.search(message)
+        if code_match:
+            code = code_match.group("code")
+            message = message[: code_match.start()].strip()
+        diags.append(
+            StaticDiag(
+                tool="mypy",
+                file=match.group("file"),
+                line=int(match.group("line")),
+                code=code,
+                message=message,
+                severity=match.group("level"),
             )
+        )
     return diags
+
+
+_MYPY_LINE_RE = re.compile(
+    r"^(?P<file>.+?):(?P<line>\d+)(?::\d+)?:\s*(?P<level>error|warning|note):\s*(?P<msg>.+)$"
+)
+_MYPY_CODE_RE = re.compile(r"\s+\[(?P<code>[a-z0-9-]+)\]\s*$")
+_MYPY_GATE = threading.BoundedSemaphore(2)
+
+
+def _mypy_cache_dir(cwd) -> Path:
+    key = hashlib.sha256(str(Path(cwd).resolve()).encode("utf-8")).hexdigest()[:12]
+    return Path(tempfile.gettempdir()) / f"codeerratum-mypy-{key}"
+
+
+def _tool_available(module: str) -> bool:
+    return shutil.which(module) is not None or importlib.util.find_spec(module) is not None
+
+
+def missing_static_tools(paths: Iterable[str], repo_root) -> list[str]:
+    """Static tools that will silently contribute nothing for these files.
+
+    A missing tool degrades to "no facts", which reads exactly like a clean
+    file. Callers surface this list as a run note so a report with an empty
+    ``static_diags.json`` can say whether the code was clean or the tool was
+    absent.
+    """
+    suffixes = {Path(path).suffix.lower() for path in paths}
+    missing: list[str] = []
+    if ".py" in suffixes:
+        if not _tool_available("ruff"):
+            missing.append("ruff")
+        if not _tool_available("mypy"):
+            missing.append("mypy")
+    if suffixes & _TS_EXTENSIONS and (Path(repo_root) / "package.json").exists():
+        for tool in ("tsc", "eslint"):
+            if _find_node_tool(tool, Path(repo_root)) is None:
+                missing.append(tool)
+    return missing
 
 
 # ── TypeScript / JavaScript ──────────────────────────────────────────────────
