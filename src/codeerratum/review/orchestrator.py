@@ -558,6 +558,13 @@ def _partial_collection(
             mode=mode,
             reviewer_models=[m.model_id for m in reviewers],
             falsifier_model=falsifier_spec.model_id if falsifier_spec else None,
+            falsification_note=(
+                "verify-round (tiered): no falsification round in quick mode"
+                if getattr(partial, "verify_verifier", None)
+                else "skipped: single-model quick mode has no falsification round"
+                if mode == "quick"
+                else ""
+            ),
             comparison=comparison,
             findings=merged,
             rejected=partial.rejected,
@@ -936,6 +943,14 @@ async def run_review(
                     spec_level="L1",
                     mode="quick",
                     reviewer_models=[scanner_id],
+                    falsification_note=(
+                        # Tiered quick runs a second-model verify round, which is
+                        # re-review, not falsification; keep the two labels apart
+                        # so the report cannot imply a falsify round happened.
+                        "verify-round (tiered): no falsification round in quick mode"
+                        if verifier_spec is not None
+                        else "skipped: single-model quick mode has no falsification round"
+                    ),
                     comparison=comparison,
                     findings=merged,
                     rejected=all_rejected,
@@ -1138,6 +1153,11 @@ async def run_review(
             mode=mode,
             reviewer_models=[m.model_id for m in reviewers],
             falsifier_model=falsifier_spec.model_id if falsifier_spec else None,
+            falsification_note=(
+                # Only a structural skip is worth labelling; an empty target set
+                # under an active scope just means nothing met the falsify bar.
+                "skipped: falsify_scope=off" if not targets and falsify_scope == "off" else ""
+            ),
             comparison=comparison,
             findings=surviving,
             refuted_findings=refuted_findings,

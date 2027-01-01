@@ -255,6 +255,15 @@ class FindingCollection(BaseModel):
     mode: str = "quick"
     reviewer_models: list[str] = Field(default_factory=list)
     falsifier_model: str | None = None
+    falsification_note: str = Field(
+        default="",
+        description=(
+            "Why no falsification round ran, when that is a structural fact of "
+            "the mode rather than an empty target set (single-model quick, "
+            "falsify_scope=off). Empty means a falsification round ran or was "
+            "simply not needed."
+        ),
+    )
     comparison: dict = Field(
         default_factory=dict, description="Phase-3 per-model comparison data (for eval/resume)"
     )

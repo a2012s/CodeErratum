@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [0.8.7] — 2027-01-02
+
+quick（单模型）模式在聚类前就返回，证伪轮从结构上就不存在——但 `falsify_scope` 此前是**静默失效**：字段照写、用户以为有证伪。这一版把这件事说清楚（自证伪会破坏「作者模型不得审自己代码」的作者禁坐铁律，故不做 quick 自证伪）：
+
+- **`run_meta.json` 新增 `falsification` 字段**：`falsify-round`（dual/committee）｜`verify-round (tiered)`（分层 quick）｜`skipped (single-model quick)`。
+- **`findings.json` 新增 `falsification_note`**：仅记录结构性跳过（单模型 quick、`falsify_scope=off`）；目标集为空属于正常事实，不加注。
+- **review.md 头部**：无证伪时显示 `证伪=未运行`（有证伪仍显示 `证伪=<model>`）。
+- **运行提示**：quick 模式下显式设置非 off 的 `falsify_scope` 会实时提示「不会生效」。
+
+测试基线 **823 passed / 0 failed**（新增 `tests/test_falsify_transparency.py` 6 条）。
+
 ## [0.8.6] — 2026-12-31
 
 AACR 完整检出复测（15 PR）表明仓库体积不是瓶颈：61 个评审单元里 46 个请求字节相同，提示词只带所在符号与调用点。这一版新增可选的评审阶段仓库上下文：

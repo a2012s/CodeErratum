@@ -578,6 +578,20 @@ def resolve_house_rules(explicit: str | None, repo_root: Path) -> HouseRules:
     )
 
 
+def _falsification_label(run_mode: str, tiered: bool) -> str:
+    """What the falsification stage will actually do for this run shape.
+
+    quick mode returns before clustering, so no falsify round can exist there;
+    tiered quick runs a second-model verify round instead. Recording this in
+    run_meta keeps ``falsify_scope`` from silently lying about what ran.
+    """
+    if run_mode == "quick" and tiered:
+        return "verify-round (tiered)"
+    if run_mode == "quick":
+        return "skipped (single-model quick)"
+    return "falsify-round"
+
+
 def execute_review(
     repo_root: Path,
     diff_spec: str = "HEAD~1",
@@ -748,6 +762,10 @@ def execute_review(
                 "max_units": max_units,
                 "whitespace": whitespace_mode,
                 "falsify_scope": resolved_scope,
+                # Machine-readable truth about the falsification stage: quick
+                # mode has no falsify round by design, so a non-off scope there
+                # is a no-op — record it instead of letting the field lie.
+                "falsification": _falsification_label(run_mode, tiered),
                 "context_depth": resolved_depth,
             },
             ensure_ascii=False,
@@ -782,6 +800,8 @@ def execute_review(
         )
     if paths.strip():
         announce(t("pipeline.path_scope", paths=paths.strip()))
+    if run_mode == "quick" and resolved_scope != "off":
+        announce(t("pipeline.quick_falsify_ignored", scope=resolved_scope))
     rules = resolve_house_rules(house_rules, repo_root)
     if rules.truncated:
         announce(t("pipeline.rules_truncated", limit=MAX_HOUSE_RULES_CHARS))

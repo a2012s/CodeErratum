@@ -361,6 +361,10 @@ def render_markdown(collection: FindingCollection, timestamp: str) -> str:
     reviewers = ", ".join(collection.reviewer_models or [collection.model_id])
     if collection.falsifier_model:
         reviewers += f" | 证伪={collection.falsifier_model}"
+    elif collection.falsification_note:
+        # Structural skip (single-model quick, falsify_scope=off): say so on the
+        # header instead of letting readers assume a falsify round happened.
+        reviewers += " | 证伪=未运行"
     parts = [
         HEADER.format(
             commit=collection.commit[:8] if collection.commit else "unknown",

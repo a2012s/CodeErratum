@@ -363,6 +363,12 @@ MESSAGES: dict[str, tuple[str, str]] = {
         "模型选择不合法：{detail}",
         "Invalid model selection: {detail}",
     ),
+    "pipeline.quick_falsify_ignored": (
+        "quick 模式不运行证伪轮，falsify_scope={scope} 不会生效"
+        "（分层模式运行的是验证轮；要证伪请用 dual/committee）",
+        "quick mode runs no falsification round; falsify_scope={scope} has no "
+        "effect (tiered runs a verify round; use dual/committee to falsify)",
+    ),
     "pipeline.units_capped": (
         "仅审查 {kept}/{total} 个单元（--max-units 可调整）",
         "Reviewing {kept} of {total} units (raise it with --max-units)",
