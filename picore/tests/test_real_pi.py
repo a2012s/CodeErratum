@@ -87,16 +87,12 @@ class Recorder:
         return self.wait(lambda item: item.get("type") in wanted, timeout)
 
 
-@pytest.fixture()
-def pi(tmp_path: Path) -> Any:
-    recorder = Recorder()
-    model = os.environ.get("PI_MODEL", "").strip()
-    argv = [REAL_PI, "--mode", "rpc"]
-    if model:
-        argv += ["--model", model]
+def _child_env(project: Path, home: Path | None = None) -> dict[str, str]:
     # P0-1 的环境白名单会过滤掉父进程里的 provider key；真实 pi 测试必须把它
     # 作为显式注入项传进去，否则 pi 读不到凭据（表现为 No models available）。
-    child_env = {"PIMAC_PROJECT_PATH": str(tmp_path)}
+    child_env: dict[str, str] = {"PIMAC_PROJECT_PATH": str(project)}
+    if home is not None:
+        child_env["HOME"] = str(home)
     provider_env = os.environ.get("PI_PROVIDER_ENV") or os.environ.get("PROVIDER_ENV") or ""
     provider_key = os.environ.get("PI_PROVIDER_API_KEY") or os.environ.get("PROVIDER_KEY") or ""
     if provider_key:
@@ -104,6 +100,32 @@ def pi(tmp_path: Path) -> Any:
     for name in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "BAILIAN_API_KEY"):
         if name in os.environ and name not in child_env:
             child_env[name] = os.environ[name]
+    return child_env
+
+
+def _isolated_home(tmp_path: Path) -> Path:
+    real_home = Path.home()
+    home = tmp_path / "home"
+    agent_dir = home / ".pi" / "agent"
+    agent_dir.mkdir(parents=True)
+    source_models = real_home / ".pi" / "agent" / "models.json"
+    if not source_models.is_file():
+        pytest.skip("缺少 ~/.pi/agent/models.json，无法在隔离 HOME 中启动真实 pi")
+    shutil.copy2(source_models, agent_dir / "models.json")
+    source_auth = real_home / ".pi" / "agent" / "auth.json"
+    if source_auth.is_file():
+        shutil.copy2(source_auth, agent_dir / "auth.json")
+    return home
+
+
+@pytest.fixture()
+def pi(tmp_path: Path) -> Any:
+    recorder = Recorder()
+    model = os.environ.get("PI_MODEL", "").strip()
+    argv = [REAL_PI, "--mode", "rpc"]
+    if model:
+        argv += ["--model", model]
+    child_env = _child_env(tmp_path)
     proc = PiProcess(
         argv,
         cwd=tmp_path,
@@ -126,13 +148,21 @@ def _diag(proc: PiProcess, recorder: Recorder) -> str:
     )
 
 
-def _request(proc: PiProcess, recorder: Recorder, request: dict[str, Any], timeout: float = RESPONSE_TIMEOUT) -> dict[str, Any]:
+def _request(
+    proc: PiProcess,
+    recorder: Recorder,
+    request: dict[str, Any],
+    timeout: float = RESPONSE_TIMEOUT,
+    *,
+    allow_failure: bool = False,
+) -> dict[str, Any]:
     """发一条同步控制面命令并等到同 id 的回包；真实 pi 拒绝时 success 为 false。"""
     proc.send(request)
     reply = recorder.wait(lambda item: item.get("id") == request["id"], timeout=timeout)
     assert reply is not None, f"{request['type']} 在 {timeout}s 内无回包\n{_diag(proc, recorder)}"
     assert commands.is_response(reply), f"{request['type']} 回包不能被 is_response 识别: {reply}"
-    assert reply.get("success") is not False, f"{request['type']} 被真实 pi 拒绝: {reply}"
+    if not allow_failure:
+        assert reply.get("success") is not False, f"{request['type']} 被真实 pi 拒绝: {reply}"
     return reply
 
 
@@ -317,27 +347,63 @@ def _assert_real_pi_control_plane(
     )
 
 
+def _persisted_session_records(session_id: str, cwd: str) -> list[dict[str, Any]]:
+    """一段最小的真实 pi v3 会话：header + 用户消息 u1 + assistant 回复。"""
+    return [
+        {
+            "type": "session",
+            "version": 3,
+            "id": session_id,
+            "timestamp": "2027-01-02T00:00:00.000Z",
+            "cwd": cwd,
+        },
+        {
+            "type": "message",
+            "id": "u1",
+            "parentId": None,
+            "timestamp": "2027-01-02T00:00:01.000Z",
+            "message": {
+                "role": "user",
+                "content": [{"type": "text", "text": "hello"}],
+                "timestamp": 1767312001000,
+            },
+        },
+        {
+            "type": "message",
+            "id": "a1",
+            "parentId": "u1",
+            "timestamp": "2027-01-02T00:00:02.000Z",
+            "message": {
+                "role": "assistant",
+                "content": [{"type": "text", "text": "hi there"}],
+                "api": "openai-completions",
+                "provider": "bailian",
+                "model": "qwen3.8-flash",
+                "usage": {
+                    "input": 1,
+                    "output": 1,
+                    "cacheRead": 0,
+                    "cacheWrite": 0,
+                    "totalTokens": 2,
+                    "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "total": 0},
+                },
+                "stopReason": "stop",
+                "timestamp": 1767312002000,
+            },
+        },
+    ]
+
+
 # --------------------------------------------------------------------------
 # 6. PiCore 集成：真实 pi 会话布局 + canonical sessionId + switch_session
 # --------------------------------------------------------------------------
 def test_real_pi_picore_session_switch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """用真实 pi 跑 PiCore Engine：新建会话的 ID 与 get_state 对齐，列表按 header id 列出，
     再按该 ID switch_session 能真的切回旧会话（覆盖 sessionPath 与真实文件名布局）。"""
-    real_home = Path.home()
-    home = tmp_path / "home"
-    agent_dir = home / ".pi" / "agent"
-    agent_dir.mkdir(parents=True)
-    source_models = real_home / ".pi" / "agent" / "models.json"
-    if not source_models.is_file():
-        pytest.skip("缺少 ~/.pi/agent/models.json，无法在隔离 HOME 中启动真实 pi")
-    shutil.copy2(source_models, agent_dir / "models.json")
-    source_auth = real_home / ".pi" / "agent" / "auth.json"
-    if source_auth.is_file():
-        shutil.copy2(source_auth, agent_dir / "auth.json")
-
+    home = _isolated_home(tmp_path)
     project_dir = tmp_path / "project"
     project_dir.mkdir()
-    sessions_root = agent_dir / "sessions"
+    sessions_root = home / ".pi" / "agent" / "sessions"
     sessions_root.mkdir()
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("PI_BIN", REAL_PI)
@@ -359,16 +425,7 @@ def test_real_pi_picore_session_switch(tmp_path: Path, monkeypatch: pytest.Monke
         old_path = Path(initial_file).parent / f"2027-01-02T00-00-00-000Z_{old_id}.jsonl"
         old_path.parent.mkdir(parents=True, exist_ok=True)
         old_path.write_text(
-            json.dumps(
-                {
-                    "type": "session",
-                    "version": 3,
-                    "id": old_id,
-                    "timestamp": "2027-01-02T00:00:00.000Z",
-                    "cwd": str(project_dir),
-                }
-            )
-            + "\n",
+            "\n".join(json.dumps(item) for item in _persisted_session_records(old_id, str(project_dir))) + "\n",
             encoding="utf-8",
         )
 
@@ -388,5 +445,107 @@ def test_real_pi_picore_session_switch(tmp_path: Path, monkeypatch: pytest.Monke
         assert state["sessionId"] == old_id
         assert runtime.session_id == old_id
         assert any(item.session_id == old_id for item in store.list_sessions())
+
+        out_path = project_dir / "exported.html"
+        exported = runtime.export_html(str(out_path))
+        assert exported["path"] == str(out_path)
+        assert out_path.is_file() and out_path.stat().st_size > 1024
+
+        cloned = runtime.clone_session()
+        clone_id = str(cloned.get("sessionId") or "")
+        assert clone_id and clone_id != old_id
+        assert runtime.state_snapshot()["sessionId"] == clone_id
+
+        runtime.switch_session(old_id)
+        forked = runtime.fork_session("u1")
+        fork_id = str(forked.get("sessionId") or "")
+        assert fork_id and fork_id not in {old_id, clone_id}
+        assert runtime.state_snapshot()["sessionId"] == fork_id
+        assert runtime.session_id == fork_id
     finally:
         engine.stop()
+
+
+# --------------------------------------------------------------------------
+# 7. 控制面其余命令：abort / cycle_* / export_html / fork / clone / compact 拒绝路径
+# --------------------------------------------------------------------------
+def test_real_pi_control_plane_session_ops(tmp_path: Path) -> None:
+    """在隔离 HOME 里用真实 pi 跑持久化会话：导出 HTML、列出分叉点、克隆/分叉切换，
+    以及 abort / cycle_model / cycle_thinking_level / compact 的响应形状。"""
+    home = _isolated_home(tmp_path)
+    project = tmp_path / "project"
+    project.mkdir()
+    recorder = Recorder()
+    proc = PiProcess(
+        [REAL_PI, "--mode", "rpc"],
+        cwd=project,
+        env=_child_env(project, home=home),
+        ready_timeout=READY_TIMEOUT,
+        on_message=recorder.append,
+    )
+    proc.start()
+    try:
+        assert proc.wait_ready(timeout=READY_TIMEOUT), _diag(proc, recorder)
+        initial = _request(proc, recorder, commands.build_get_state())
+        initial_file = str((initial.get("data") or {}).get("sessionFile") or "")
+        assert initial_file, f"get_state 缺少 sessionFile: {initial}"
+
+        old_id = str(uuid.uuid4())
+        old_path = Path(initial_file).parent / f"2027-01-02T00-00-00-000Z_{old_id}.jsonl"
+        old_path.parent.mkdir(parents=True, exist_ok=True)
+        records = _persisted_session_records(old_id, str(project))
+        old_path.write_text("\n".join(json.dumps(item) for item in records) + "\n", encoding="utf-8")
+
+        switched = _request(proc, recorder, commands.build_switch_session(str(old_path)))
+        assert switched.get("success") is True
+        state_after_switch = _request(proc, recorder, commands.build_get_state()).get("data") or {}
+        assert state_after_switch.get("sessionId") == old_id
+
+        messages = _request(proc, recorder, commands.build_get_messages())
+        assert len((messages.get("data") or {}).get("messages") or []) == 2
+
+        forks = _request(proc, recorder, commands.build_get_fork_messages())
+        fork_messages = (forks.get("data") or {}).get("messages") or []
+        assert fork_messages and fork_messages[0].get("entryId") == "u1", f"get_fork_messages 形状不符: {forks}"
+
+        out_path = project / "exported.html"
+        exported = _request(proc, recorder, commands.build_export_html(str(out_path)))
+        assert (exported.get("data") or {}).get("path") == str(out_path), f"export_html 形状不符: {exported}"
+        assert out_path.is_file() and out_path.stat().st_size > 0
+        html = out_path.read_text(encoding="utf-8", errors="ignore")
+        assert "<!DOCTYPE html>" in html and out_path.stat().st_size > 1024
+
+        # abort 在空闲会话上也是同步响应；运行中轮次的中止仍由模型轮次用例覆盖。
+        aborted = _request(proc, recorder, commands.build_abort())
+        assert aborted.get("command") == "abort"
+
+        # cycle_model / cycle_thinking_level 的响应 data 随 pi 版本变化（1.10.0 给
+        # data.model，1.12.0 给 data:null）；真实状态一律以随后的 get_state 为准。
+        cycled = _request(proc, recorder, commands.build_cycle_model())
+        assert cycled.get("success") is True, f"cycle_model 失败: {cycled}"
+        state_after_cycle = _request(proc, recorder, commands.build_get_state()).get("data") or {}
+        assert state_after_cycle.get("model"), f"cycle_model 后 get_state 缺少 model: {state_after_cycle}"
+        cycled_thinking = _request(proc, recorder, commands.build_cycle_thinking_level())
+        assert cycled_thinking.get("success") is True, f"cycle_thinking_level 失败: {cycled_thinking}"
+
+        # 过小的会话被 pi 明确拒绝：响应仍是 type=response，success=false + error 字符串。
+        compact = _request(proc, recorder, commands.build_compact(), allow_failure=True)
+        assert compact.get("success") is False
+        assert "Nothing to compact" in str(compact.get("error") or "")
+
+        # 已落盘的原始会话可 clone；clone 后切到新会话（新 id）。
+        cloned = _request(proc, recorder, commands.build_clone())
+        assert cloned.get("success") is True
+        state_after_clone = _request(proc, recorder, commands.build_get_state()).get("data") or {}
+        clone_id = str(state_after_clone.get("sessionId") or "")
+        assert clone_id and clone_id != old_id
+
+        # 回到原始会话后按 entryId fork，也应切到一个新会话。
+        _request(proc, recorder, commands.build_switch_session(str(old_path)))
+        forked = _request(proc, recorder, commands.build_fork("u1"))
+        assert forked.get("success") is True
+        state_after_fork = _request(proc, recorder, commands.build_get_state()).get("data") or {}
+        fork_id = str(state_after_fork.get("sessionId") or "")
+        assert fork_id and fork_id not in {old_id, clone_id}, f"fork 后未切到新会话: {state_after_fork}"
+    finally:
+        proc.stop()
