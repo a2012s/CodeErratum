@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+## [0.8.8] — 2027-01-02
+
+召回机制 v2 第一轮：`context_depth` 新增 **`signatures`**。0.8.6 的 3×3 配对实测表明整段函数体注入会稀释注意力（报出更多、命中更少），`signatures` 保留符号地图、砍掉函数体——每个定义只渲染前 ~6 行（签名 + 形状），定义预算从 3 个放宽到 6 个，总字符上限仍为 8k：
+
+- 离线演练（同 61 单元）：47/61 拿到上下文、合计 61,489 字符 ≈ 1.54 万 token（callees 是 1.95 万且只有 3 个定义）。
+- 开关与 `callees`/`full` 完全同位：`--context-depth`、`CODEERRATUM_CONTEXT_DEPTH`、`config.json`、web/MCP 同名字段，全部接受 `signatures`。
+
+测试基线 **826 passed / 0 failed**（`tests/test_repo_context.py` 新增 3 条）。
+
 ## [0.8.7] — 2027-01-02
 
 quick（单模型）模式在聚类前就返回，证伪轮从结构上就不存在——但 `falsify_scope` 此前是**静默失效**：字段照写、用户以为有证伪。这一版把这件事说清楚（自证伪会破坏「作者模型不得审自己代码」的作者禁坐铁律，故不做 quick 自证伪）：

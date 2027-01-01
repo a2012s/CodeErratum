@@ -137,7 +137,7 @@ TOOLS: list[dict] = [
                 },
                 "context_depth": {
                     "type": "string",
-                    "enum": ["off", "callees", "full"],
+                    "enum": ["off", "callees", "signatures", "full"],
                     "default": "off",
                     "description": (
                         "Repository context added to the review prompt: off; callees = "

@@ -6,7 +6,7 @@ Backward compatible: the original three variables still define the single
   CODEERRATUM_MODELS  JSON array of {model_id, base_url, api_key?, family?, ...}
   CODEERRATUM_MODE    quick | dual | committee   (default: quick)
   CODEERRATUM_FALSIFY_SCOPE  off | high_risk | all   (default: high_risk)
-  CODEERRATUM_CONTEXT_DEPTH  off | callees | full   (default: off)
+  CODEERRATUM_CONTEXT_DEPTH  off | callees | signatures | full   (default: off)
 """
 
 from __future__ import annotations
@@ -46,10 +46,10 @@ class Config:
                 f"Invalid CODEERRATUM_FALSIFY_SCOPE={falsify_scope!r}; "
                 "choose from off, high_risk, all"
             )
-        if context_depth not in ("off", "callees", "full"):
+        if context_depth not in ("off", "callees", "signatures", "full"):
             raise ValueError(
                 f"Invalid CODEERRATUM_CONTEXT_DEPTH={context_depth!r}; "
-                "choose from off, callees, full"
+                "choose from off, callees, signatures, full"
             )
 
         if models_raw:

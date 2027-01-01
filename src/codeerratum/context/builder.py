@@ -241,7 +241,7 @@ def build_context(
 ) -> dict:
     """Assemble the enrichment block used by the review prompt.
 
-    ``depth`` (``off | callees | full``) adds the repository-level context
+    ``depth`` (``off | callees | signatures | full``) adds the repository-level context
     block. It defaults to off so existing callers (falsifier retry, tests)
     pay nothing for a feature that only the review prompt opts into.
     """
@@ -792,7 +792,7 @@ def anchor_window(
     return f"### {unit.primary_file}:{first}-{last}\n```\n{body}\n```"
 
 
-# ── review-stage repository context (context_depth = off | callees | full) ───
+# ── review-stage repository context (context_depth = off | callees | signatures | full) ──
 #
 # Full checkout alone did nothing for recall because the review prompt only
 # showed the enclosing symbol and its callers. This block adds the definitions
@@ -804,8 +804,14 @@ def anchor_window(
 # REPO_CONTEXT_MAX_CHARS characters are added — enough for an invariant, never
 # enough to drown the diff.
 
-CONTEXT_DEPTHS = ("off", "callees", "full")
+CONTEXT_DEPTHS = ("off", "callees", "signatures", "full")
 REPO_CONTEXT_MAX_DEFS = 3
+# ``signatures`` trades body lines for breadth: ~6 lines per definition but up
+# to twice as many definitions, at a fraction of the token cost of ``callees``.
+# The 3x3 paired run (2026-12-31) showed full bodies dilute attention — the
+# hypothesis under test is that a symbol map without bodies does not.
+REPO_CONTEXT_MAX_DEFS_SIGNATURES = 6
+SIG_MAX_LINES = 6
 REPO_CONTEXT_MAX_CHARS = 8000
 REPO_CONTEXT_MAX_CODE_CHARS = 20000
 MAX_CALLEE_NAMES = 24
@@ -887,10 +893,12 @@ _CALL_KEYWORDS = _NOT_A_SYMBOL | frozenset(
 
 
 def normalize_context_depth(value: str | None) -> str:
-    """Validate ``off | callees | full``; empty means off."""
+    """Validate ``off | callees | signatures | full``; empty means off."""
     depth = (value or "").strip().lower() or "off"
     if depth not in CONTEXT_DEPTHS:
-        raise ValueError(f"Invalid context_depth={value!r}; choose from off, callees, full")
+        raise ValueError(
+            f"Invalid context_depth={value!r}; choose from off, callees, signatures, full"
+        )
     return depth
 
 
@@ -1345,7 +1353,11 @@ def _fence_lang(path: str) -> str:
 
 
 def _render_definition(
-    name: str, site: Definition, repo_root: Path, sources: dict[str, str] | None
+    name: str,
+    site: Definition,
+    repo_root: Path,
+    sources: dict[str, str] | None,
+    max_lines: int = DEF_MAX_LINES,
 ) -> str | None:
     text = (sources or {}).get(site.file)
     if text is None:
@@ -1355,7 +1367,7 @@ def _render_definition(
             return None
     lines = text.splitlines()
     start = max(1, site.line)
-    end = min(len(lines), site.end, start + DEF_MAX_LINES - 1)
+    end = min(len(lines), site.end, start + max_lines - 1)
     if end < start:
         return None
     body = "\n".join(lines[start - 1 : end])
@@ -1416,8 +1428,10 @@ def repo_context_block(
     """Render the review-stage repository context block (non-citable).
 
     ``callees`` adds the definitions of functions/methods called by the changed
-    code; ``full`` additionally adds snippets of test files that reference the
-    changed symbol. Always bounded by count and total characters.
+    code; ``signatures`` adds the same definitions truncated to their first
+    lines (shape, not body) and doubles the definition budget; ``full``
+    additionally adds snippets of test files that reference the changed symbol.
+    Always bounded by count and total characters.
     """
     depth = normalize_context_depth(depth)
     if depth == "off" or not (code_text or "").strip():
@@ -1425,6 +1439,7 @@ def repo_context_block(
     names = callee_names(code_text)
     if not names:
         return ""
+    limit = REPO_CONTEXT_MAX_DEFS_SIGNATURES if depth == "signatures" else limit
     sites = find_definition_sites(
         names,
         repo_root,
@@ -1436,8 +1451,9 @@ def repo_context_block(
     )
     blocks: list[str] = []
     used = 0
+    max_lines = SIG_MAX_LINES if depth == "signatures" else DEF_MAX_LINES
     for name, site in sites:
-        block = _render_definition(name, site, repo_root, sources)
+        block = _render_definition(name, site, repo_root, sources, max_lines=max_lines)
         if block is None:
             continue
         if blocks and used + len(block) > max_chars:
@@ -1447,7 +1463,11 @@ def repo_context_block(
         blocks.append(block)
         used += len(block)
     header = (
-        "# Repository context (callees) — reference only, not citable\n\n"
+        "# Repository context (signatures) — reference only, not citable\n\n"
+        "Signatures only — the shape of the called code, not its body. Do not "
+        "cite these files or lines; anchor every finding in the reviewed file."
+        if depth == "signatures"
+        else "# Repository context (callees) — reference only, not citable\n\n"
         "Definitions called by the reviewed code. Do not cite these files or "
         "lines; anchor every finding in the reviewed file."
     )

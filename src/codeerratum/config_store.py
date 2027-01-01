@@ -100,9 +100,9 @@ def _read(path: Path, label: str) -> Config | None:
             f"{label}: invalid falsify_scope {falsify_scope!r}; choose off/high_risk/all"
         )
     context_depth = str(data.get("context_depth") or "off").strip().lower()
-    if context_depth not in ("off", "callees", "full"):
+    if context_depth not in ("off", "callees", "signatures", "full"):
         raise ValueError(
-            f"{label}: invalid context_depth {context_depth!r}; choose off/callees/full"
+            f"{label}: invalid context_depth {context_depth!r}; choose off/callees/signatures/full"
         )
     models = data.get("models")
     if not isinstance(models, list) or not models:
@@ -251,8 +251,8 @@ def _save_unlocked(repo_root: Path, payload: dict) -> dict:
         raise ValueError("falsify_scope must be one of off, high_risk, all")
     previous_depth = old.context_depth if old else (user_old.context_depth if user_old else "off")
     depth = str(payload.get("context_depth") or previous_depth).strip().lower()
-    if depth not in ("off", "callees", "full"):
-        raise ValueError("context_depth must be one of off, callees, full")
+    if depth not in ("off", "callees", "signatures", "full"):
+        raise ValueError("context_depth must be one of off, callees, signatures, full")
 
     specs: list[ModelSpec] = []
     for raw in models:

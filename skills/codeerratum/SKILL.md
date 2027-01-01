@@ -153,7 +153,7 @@ or P2 security/memory-safety findings — P3 is never falsified in that scope
 (`--falsify-scope off|high_risk|all`).
 Static diagnostics on changed lines are synthesised into blocking work items
 even when no model mentioned them. Docs, tests and formatting-only hunks are
-skipped by default. `--context-depth off|callees|full` (default `off`) optionally
+skipped by default. `--context-depth off|callees|signatures|full` (default `off`) optionally
 adds bounded callee definitions (and, with `full`, test-file snippets) to the
 prompt as non-citable context.
 

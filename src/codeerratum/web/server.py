@@ -786,8 +786,8 @@ class WebApp:
         if falsify_scope and falsify_scope not in ("off", "high_risk", "all"):
             raise PipelineError("falsify_scope must be off, high_risk or all")
         context_depth = str(payload.get("context_depth") or "").strip().lower()
-        if context_depth and context_depth not in ("off", "callees", "full"):
-            raise PipelineError("context_depth must be off, callees or full")
+        if context_depth and context_depth not in ("off", "callees", "signatures", "full"):
+            raise PipelineError("context_depth must be off, callees, signatures or full")
         house_rules = str(payload.get("house_rules") or "")
         if len(house_rules) > MAX_HOUSE_RULES_CHARS * 2:
             raise PipelineError(

@@ -252,3 +252,47 @@ def test_context_depth_env_and_config_roundtrip(tmp_path, monkeypatch):
     bad = dict(payload, context_depth="deep")
     with pytest.raises(ValueError, match="context_depth"):
         config_store.save(first, bad)
+
+
+def test_signatures_depth_truncates_bodies_and_doubles_the_budget(tmp_path):
+    (tmp_path / "pkg").mkdir()
+    # One 30-line definition: callees shows up to 45 lines, signatures stops at 6.
+    body = "\n".join(f"\tstep = step + {n} // touch" for n in range(1, 31))
+    (tmp_path / "pkg" / "helper.go").write_text(
+        "package pkg\n\nfunc helperGo(x int) int {\n" + body + "\n\treturn x\n}\n",
+        encoding="utf-8",
+    )
+    unit = _unit("pkg/main.go", symbol="helperGo")
+    callees = repo_context_block(unit, "helperGo(1)\n", tmp_path, depth="callees")
+    sigs = repo_context_block(unit, "helperGo(1)\n", tmp_path, depth="signatures")
+    assert sigs.startswith("# Repository context (signatures) — reference only, not citable")
+    assert "shape of the called code" in sigs
+    # Body truncation: the signature view shows 6 lines, not the 30-step body.
+    assert sigs.count("// touch") <= 5
+    assert callees.count("// touch") >= 29
+
+
+def test_signatures_depth_keeps_six_definitions(tmp_path):
+    (tmp_path / "pkg").mkdir()
+    helpers = "\n".join(
+        f"func helper{name}(x int) int {{\n\treturn x + {index}\n}}"
+        for index, name in enumerate("ABCDEF")
+    )
+    (tmp_path / "pkg" / "helpers.go").write_text(f"package pkg\n\n{helpers}\n", encoding="utf-8")
+    unit = _unit("pkg/main.go")
+    block = repo_context_block(
+        unit,
+        "helperA(1)\nhelperB(2)\nhelperC(3)\nhelperD(4)\nhelperE(5)\nhelperF(6)\n",
+        tmp_path,
+        depth="signatures",
+    )
+    assert block.count("### helper") == 6
+
+
+def test_normalize_context_depth_accepts_signatures():
+    from codeerratum.context.builder import normalize_context_depth
+
+    assert normalize_context_depth("signatures") == "signatures"
+    assert normalize_context_depth(" SIGNATURES ") == "signatures"
+    with pytest.raises(ValueError, match="signatures"):
+        normalize_context_depth("bodies")
