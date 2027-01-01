@@ -36,9 +36,9 @@ semgrep --config semgrep/pi-guard.yml --severity ERROR --error --quiet   # 安�
 按语言各跑一次，改哪端跑哪端（三端都动就都跑）：
 
 ```bash
-cd picore && .venv/bin/python -m pytest -q          # 444 个用例（440 passed + 4 skipped），全绿
-cd macos && swift build && swift test               # 125 个用例
-cd web && npx tsc --noEmit && npx vitest run        # 437 个单测 / 29 个文件
+cd picore && .venv/bin/python -m pytest -q          # 451 个用例（447 passed + 4 skipped），全绿
+cd macos && swift build && swift test               # 133 个用例
+cd web && npx tsc --noEmit && npx vitest run        # 463 个单测 / 32 个文件
 ```
 
 ## L0 自检闭环（commit 后自动跑全量）
@@ -62,14 +62,14 @@ cd web && npx tsc --noEmit && npx vitest run        # 437 个单测 / 29 个文�
 ## 已知缺口（不要假装有覆盖）
 
 - **测试缺口当前为 0**：`node scripts/check-test-gap.mjs` 报 0 个未覆盖源文件——`WebSocketOpenCenter`（握手闸门三条出路）与 `BridgeEvents`（连接态文案、退避抖动边界）已补直接测试共 17 例；另 7 个纯数据模型/薄封装在 `scripts/test-gap-allow.json` 里写明「谁替它验的」。数量以实跑为准，别把这里当常数；口径见 `docs/AI_QUALITY_RULES.md` §2。
-- **Web 组件覆盖仍不厚**：`web/tests/` 29 个文件 437 个用例，`lib/` 与 `state/` 的纯逻辑已较密，UI 层 8 个文件覆盖首屏、聊天渲染、连接表单、文件/改动/检查点/工作树四页签、会话抽屉与行内 Markdown；但 sheet 内二级交互仍有盲区，且只出覆盖率报告、不设 thresholds 门槛。
-- **Swift 侧只有 `swift test`（125 个用例）+ 架构检查**：没有 semgrep 规则（semgrep 对 Swift 支持差）。视图层行为（含侧栏右键菜单、各类 sheet）靠人工点击验证，没有 UI 自动化。
+- **Web 组件覆盖仍不厚**：`web/tests/` 32 个文件 463 个用例，`lib/` 与 `state/` 的纯逻辑已较密，UI 层覆盖首屏、聊天渲染、连接表单、文件/改动/检查点/工作树四页签、会话抽屉、行内 Markdown、用量面板、回收站与后台任务面板；但 sheet 内二级交互仍有盲区，且只出覆盖率报告、不设 thresholds 门槛。
+- **Swift 侧只有 `swift test`（133 个用例）+ 架构检查**：没有 semgrep 规则（semgrep 对 Swift 支持差）。视图层行为（含侧栏右键菜单、各类 sheet）靠人工点击验证，没有 UI 自动化。
 - **协议一致性只是单侧报警**：`schema ↔ fixtures` 有硬门禁（`scripts/gen-protocol-fixtures.mjs --check`，CI 与 `check-all.sh` 都跑）；但 `schema ↔ 三端实现` 仍靠 Python 侧 `test_schema.py` / `test_schema_fixtures.py` 与三端各自的 fixture 契约测试，没有"三端对同一 fixture 输出逐字段一致"的交叉断言。**已评估不做**：文本比对误报率高（157 个必填字段实例里 TS 缺 10、Swift 缺 5，逐条查都是合法省略——`clientKind` 在 `client.ts` 字面量里、`setPlanMode.enabled` 是函数参数），行为级比对要三端各自导出规范化 JSON（Swift 需模型补 `Encodable`、TS 需运行时归一化层），成本远高于收益。理由与数据见 `docs/AI_QUALITY_RULES.md` §4。
-- **pi 真机覆盖有限**：`picore/tests/test_real_pi.py` 默认 skip（需 `PIMAC_REAL_PI_BIN`）。0.3.1 用 pi 0.74 联调过主链路（就绪、`prompt`/`steer`、增量、turn 收尾），其余命令与事件仍只有 `fake_pi` 一条证据链，逐项状态见 `docs/PI_RPC.md` 的 ✅ / ⚠️ 标注。
-- **pi 版本门禁已落地，但只对可解析版本生效**：`Supervisor.start()` spawn 前走 `pi_version.ensure_supported`（`>= 0.74` 且主版本 `<= 1`，不支持则 503 `PI_VERSION_UNSUPPORTED` 并写 `last_error` 与审计）；`pi --version` 解析不出（包装脚本、自编译版）时**放行**，交给 `PI_NOT_FOUND` / `PI_SPAWN_FAILED` 报；真实 pi 只实测过 0.74 与 1.10.0。
+- **pi 真机覆盖有限**：`picore/tests/test_real_pi.py` 默认 skip（需 `PIMAC_REAL_PI_BIN`）。0.3.1 用 pi 0.74 联调过主链路（就绪、`prompt`/`steer`、增量、turn 收尾）；2027-01-01 GitHub Actions `real-pi` workflow 用 pi 1.12.0 + 百炼自定义 provider（`PI_MODELS_JSON`）跑通全量，结果 3 passed / 1 skipped（权限往返该配置未触发故 skip）；更多命令与事件仍只有 `fake_pi` 一条证据链，逐项状态见 `docs/PI_RPC.md` 的 ✅ / ⚠️ 标注。
+- **pi 版本门禁已落地，但只对可解析版本生效**：`Supervisor.start()` spawn 前走 `pi_version.ensure_supported`（`>= 0.74` 且主版本 `<= 1`，不支持则 503 `PI_VERSION_UNSUPPORTED` 并写 `last_error` 与审计）；`pi --version` 解析不出（包装脚本、自编译版）时**放行**，交给 `PI_NOT_FOUND` / `PI_SPAWN_FAILED` 报；真实 pi 已实测 0.74、1.10.0（本机）与 1.12.0（CI）。
 - **后台任务为 PiCore 本地扩展契约（B5）**：真实 pi 1.x 仍无后台任务 RPC，因此由 `picore/picore/tasks.py` 直接管理子进程（argv 直传不经 shell，输出只留尾部 64 KiB，生命周期随 PiCore 进程、重启清空），经 `/api/tasks` 与 `event:task.updated` 暴露；UI 入口受 `hello.ack.capabilities.backgroundTasks` 门控。
 - **打包与分发没闭环**：本机无代码签名身份，只能 ad-hoc 签名，不能正式签名 / 公证 / 出 DMG，「下载即用」未成立。
-- **CI 有分支保护，但拦的只是 PR 与误操作**：main 已设保护——必需检查 `gates` / `semgrep` / `picore` / `swift` / `web`、禁止强推、禁止删分支；`enforce_admins` 为 false（管理员不受限，直接 push 仍可用）。GitHub 的必需检查只在 **PR 合并**时判定，直接 push 到 main 不会被 checks 拦；要真正「CI 拦人」得再开「Require a pull request before merging」，那会改变日常推流（每次改动走 PR → 等 5 个 check → merge），尚未启用，由维护者决定。本地门禁仍是 pre-commit + `bash scripts/check-all.sh`。
+- **CI 有分支保护，且已强制 PR**：main 已设保护——必需检查 `gates` / `semgrep` / `picore` / `swift` / `web`、禁止强推、禁止删分支、`enforce_admins=true`，并已启用 Require a pull request（`required_approving_review_count=0`），管理员也不能直接 push main。改法：从 main 切功能分支 → commit（post-commit 自动跑 L0）→ push 分支 → 开 PR → 等 5 个 check 全绿 → merge。合并后本地 `git checkout main && git pull`。本地门禁仍是 pre-commit + `bash scripts/check-all.sh`。
 
 ## 靠人守的部分（写不成检查，但比检查更贵）
 

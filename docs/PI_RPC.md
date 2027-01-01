@@ -10,13 +10,13 @@
 
 | 项目 | 事实 |
 |---|---|
-| 真实 `pi` 二进制 | **已两次联调**：0.3.1 用 pi 0.74 跑通 `pi --mode rpc`，据此修正了就绪握手、`prompt`/`steer` 字段名、turn 收尾（`turn_end` → `agent_end`）与增量外形（`assistantMessageEvent.delta`）四处，见 `CHANGELOG.md` 的 0.3.1 条目。2026-12-21 升级到 pi 1.10.0 后重跑真机回归（`picore/tests/test_real_pi.py` 3 passed / 1 skipped，权限往返该配置未触发故 skip）与 PiCore 完整链路：就绪握手（冷启动 0.2–0.35s）、`prompt` 流式增量、turn 收尾（`turn.ended{reason:"settled"}`）、`usage.message` / `usage.session` 均正常。本机 `pi` 现为 1.10.0（`/opt/homebrew/bin/pi`）；重跑真机回归见 `picore/tests/test_real_pi.py`（`PIMAC_REAL_PI_BIN` 存在时才跑，默认 skip）与 §6 |
-| 因此 | §1 / §2 用两档标注证据强度：**✅** = 真实 pi 实测结论（0.74 / 1.10.0）；**⚠️** = 只有 `picore/fake_pi/fake_pi.py`（RPC 模拟器）一条证据链，真机未逐条核过。别把 ⚠️ 读成"已验证" |
+| 真实 `pi` 二进制 | **已三次联调**：0.3.1 用 pi 0.74 跑通 `pi --mode rpc`，据此修正了就绪握手、`prompt`/`steer` 字段名、turn 收尾（`turn_end` → `agent_end`）与增量外形（`assistantMessageEvent.delta`）四处，见 `CHANGELOG.md` 的 0.3.1 条目。2026-12-21 升级到 pi 1.10.0 后重跑真机回归（`picore/tests/test_real_pi.py` 3 passed / 1 skipped，权限往返该配置未触发故 skip）与 PiCore 完整链路：就绪握手（冷启动 0.2–0.35s）、`prompt` 流式增量、turn 收尾（`turn.ended{reason:"settled"}`）、`usage.message` / `usage.session` 均正常。2027-01-01 GitHub Actions `real-pi` workflow 在 pi 1.12.0 上用自定义百炼 provider（`PI_MODELS_JSON`）再次全量跑通，结果同为 3 passed / 1 skipped。本机 `pi` 现为 1.10.0（`/opt/homebrew/bin/pi`）；重跑真机回归见 `picore/tests/test_real_pi.py`（`PIMAC_REAL_PI_BIN` 存在时才跑，默认 skip）与 §6 |
+| 因此 | §1 / §2 用两档标注证据强度：**✅** = 真实 pi 实测结论（0.74 / 1.10.0 / 1.12.0）；**⚠️** = 只有 `picore/fake_pi/fake_pi.py`（RPC 模拟器）一条证据链，真机未逐条核过。别把 ⚠️ 读成"已验证" |
 | 探测机制 | `Engine.pi_version()`（`picore/picore/app.py`）执行 `pi --version`，5s 超时，取首行；失败返回 `None`，`/health` 的 `piAvailable` 为 `false` |
 | 启动命令 | 固定 `pi --mode rpc`（`picore/picore/config.py`），`PI_BIN` 可覆盖；指向 `.py` 脚本时用当前解释器执行（`config.py`） |
 | 就绪判定 | 首条合法 JSON 行或 `agent_ready`；20s 未就绪 → `PI_SPAWN_FAILED`（`picore/picore/rpc/process.py` 模块注释、`process.py` `wait_ready`） |
 
-结论先说：**主链路（就绪握手、`prompt` / `steer` 字段名、流式增量外形、turn 收尾）已按真实 pi 实测修正**（0.74 首测、1.10.0 复测通过），不再是纯 PRD 假设；但命令与事件表里仍有大量 ⚠️ 项只有 `fake_pi` 一条证据链。换 pi 版本或首次接入其他机器时，按 §6 逐项核对，任何一项对不上都会体现在命令/事件映射层。
+结论先说：**主链路（就绪握手、`prompt` / `steer` 字段名、流式增量外形、turn 收尾）已按真实 pi 实测修正**（0.74 首测、1.10.0 复测、1.12.0 CI 再验通过），不再是纯 PRD 假设；但命令与事件表里仍有大量 ⚠️ 项只有 `fake_pi` 一条证据链。换 pi 版本或首次接入其他机器时，按 §6 逐项核对，任何一项对不上都会体现在命令/事件映射层。
 
 ---
 
