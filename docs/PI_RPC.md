@@ -69,6 +69,7 @@
 | 图片字段名 | `images: [{mime, data, name?}]`（`commands.py` `prepare_images`） | 单张 >4MB 抛 `FILE_TOO_LARGE`；>2048px 只记 warning 不强缩（`commands.py`、`commands.py`）——若 pi 拒收大图，客户端先缩，服务端不兜底转码 |
 | 单轮并发 | `prompt` 时已有 turn → `AGENT_BUSY`（`supervisor.py`） | 不支持并行多轮；只能 `steer` 追加或 `abort` |
 | `sessionId` 字段位置 | `_extract_session_id`（`supervisor.py`）从响应多个候选键里找；`new_session` 取不到时再发一次 `get_state` 回读真实 `sessionId` | 回读也取不到就保留原 `sessionId` |
+| 会话文件与 sessionId 口径 | 真实 pi 文件名 `<timestamp>_<uuid>.jsonl`，`get_state.sessionId` 是 header 的 `id`；`SessionStore` 列表取 header id，路径解析支持 `_<id>` 后缀与 header 兜底（`sessions.py`） | 找不到返回原扁平候选路径，由调用方报 `SESSION_NOT_FOUND` |
 | `switch_session` 参数名 | 真实 pi 只认 `sessionPath`（会话 `.jsonl` 绝对路径）；PiCore 用 `SessionStore.session_path(session_id)` 解析后发送，文件不存在报 `SESSION_NOT_FOUND`（404） | 无降级：参数名不对真实 pi 会返回 `success:false`（`reading 'startsWith'`），旧实现正是如此 |
 
 ---

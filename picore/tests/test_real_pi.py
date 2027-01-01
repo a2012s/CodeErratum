@@ -20,16 +20,21 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import threading
 import time
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
 import pytest
 
+from picore.app import Engine
+from picore.config import Settings
 from picore.rpc import commands
 from picore.rpc.process import PiProcess
+from picore.sessions import SessionStore
 
 REAL_PI = os.environ.get("PIMAC_REAL_PI_BIN", "").strip()
 
@@ -310,3 +315,78 @@ def _assert_real_pi_control_plane(
     assert after_switch.get("sessionId") == old_session_id, (
         f"switch_session 后未回到旧会话: {after_switch}"
     )
+
+
+# --------------------------------------------------------------------------
+# 6. PiCore 集成：真实 pi 会话布局 + canonical sessionId + switch_session
+# --------------------------------------------------------------------------
+def test_real_pi_picore_session_switch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """用真实 pi 跑 PiCore Engine：新建会话的 ID 与 get_state 对齐，列表按 header id 列出，
+    再按该 ID switch_session 能真的切回旧会话（覆盖 sessionPath 与真实文件名布局）。"""
+    real_home = Path.home()
+    home = tmp_path / "home"
+    agent_dir = home / ".pi" / "agent"
+    agent_dir.mkdir(parents=True)
+    source_models = real_home / ".pi" / "agent" / "models.json"
+    if not source_models.is_file():
+        pytest.skip("缺少 ~/.pi/agent/models.json，无法在隔离 HOME 中启动真实 pi")
+    shutil.copy2(source_models, agent_dir / "models.json")
+    source_auth = real_home / ".pi" / "agent" / "auth.json"
+    if source_auth.is_file():
+        shutil.copy2(source_auth, agent_dir / "auth.json")
+
+    project_dir = tmp_path / "project"
+    project_dir.mkdir()
+    sessions_root = agent_dir / "sessions"
+    sessions_root.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("PI_BIN", REAL_PI)
+    monkeypatch.setenv("PIMAC_BASE_DIR", str(tmp_path / "base"))
+    monkeypatch.setenv("PIMAC_SESSIONS_ROOT", str(sessions_root))
+
+    engine = Engine(Settings.from_env())
+    engine.start()
+    try:
+        project = engine.workspace.register(project_dir)
+        runtime = engine.supervisor.register(project.path)
+        runtime.start()
+        initial = runtime.rpc.request(commands.build_get_state())
+        initial_data = initial.get("data") or {}
+        initial_file = str(initial_data.get("sessionFile") or "")
+        assert initial_file, f"get_state 缺少 sessionFile: {initial}"
+
+        old_id = str(uuid.uuid4())
+        old_path = Path(initial_file).parent / f"2027-01-02T00-00-00-000Z_{old_id}.jsonl"
+        old_path.parent.mkdir(parents=True, exist_ok=True)
+        old_path.write_text(
+            json.dumps(
+                {
+                    "type": "session",
+                    "version": 3,
+                    "id": old_id,
+                    "timestamp": "2027-01-02T00:00:00.000Z",
+                    "cwd": str(project_dir),
+                }
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+
+        created = runtime.new_session()
+        new_id = str(created.get("sessionId") or "")
+        assert new_id and new_id != old_id, f"new_session 未返回新 sessionId: {created}"
+        assert runtime.state_snapshot()["sessionId"] == new_id
+
+        store = SessionStore(sessions_root)
+        listed_ids = {item.session_id for item in store.list_sessions()}
+        assert old_id in listed_ids, f"真实布局会话未按 header id 列出: {listed_ids}"
+        assert store.session_path(old_id) == old_path
+
+        switched = runtime.switch_session(old_id)
+        assert switched.get("sessionId") == old_id
+        state = runtime.state_snapshot()
+        assert state["sessionId"] == old_id
+        assert runtime.session_id == old_id
+        assert any(item.session_id == old_id for item in store.list_sessions())
+    finally:
+        engine.stop()
