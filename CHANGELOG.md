@@ -58,7 +58,7 @@
 
 ### 测试
 
-- **真实 pi 剩余控制面命令覆盖**：`picore/tests/test_real_pi.py` 新增 `test_real_pi_control_plane_session_ops`，在隔离 HOME 的持久化会话（离线构造真实 v3 JSONL）上用真实 pi 1.10.0 验证 `abort`（空闲同步响应）、`cycle_model`、`cycle_thinking_level`、`export_html`（导出 HTML 落盘）、`get_fork_messages` / `fork`、`clone` 成功路径，以及 `compact` 的明确拒绝路径（`success:false, error:"Nothing to compact (session too small)"`）；`test_real_pi_picore_session_switch` 扩展验证 PiCore `export_html` / `clone_session` / `fork_session` 的真实 pi 往返；抽 `_child_env` / `_isolated_home` / `_persisted_session_records` 复用辅助；`real-pi.yml` 免费契约层加跑 `session_ops`；`docs/PI_RPC.md` 同步命令状态（pytest 461 = 454 passed + 7 skipped）。
+- **真实 pi 剩余控制面命令覆盖**：`picore/tests/test_real_pi.py` 新增 `test_real_pi_control_plane_session_ops`，在隔离 HOME 的持久化会话（离线构造真实 v3 JSONL）上用真实 pi 1.10.0 验证 `abort`（空闲同步响应）、`cycle_model`、`cycle_thinking_level`、`export_html`（导出 HTML 落盘）、`get_fork_messages` / `fork`、`clone` 成功路径，以及 `compact` 的明确拒绝路径（`success:false, error:"Nothing to compact (session too small)"`）；`test_real_pi_picore_session_switch` 扩展验证 PiCore `export_html` / `clone_session` / `fork_session` 的真实 pi 往返；抽 `_child_env` / `_isolated_home` / `_persisted_session_records` 复用辅助；`real-pi.yml` 免费契约层加跑 `session_ops`；`docs/PI_RPC.md` 同步命令状态（pytest 461 = 454 passed + 7 skipped）。GitHub 免费契约层在 pi 1.12.0 上发现 `cycle_model` 响应 `data` 为 `null`（与 `cycle_thinking_level` 一致），断言改为以随后的 `get_state` 为准。
 
 ### 文档
 

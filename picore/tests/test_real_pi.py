@@ -519,10 +519,14 @@ def test_real_pi_control_plane_session_ops(tmp_path: Path) -> None:
         aborted = _request(proc, recorder, commands.build_abort())
         assert aborted.get("command") == "abort"
 
+        # cycle_model / cycle_thinking_level 的响应 data 随 pi 版本变化（1.10.0 给
+        # data.model，1.12.0 给 data:null）；真实状态一律以随后的 get_state 为准。
         cycled = _request(proc, recorder, commands.build_cycle_model())
-        assert (cycled.get("data") or {}).get("model"), f"cycle_model 未返回 model: {cycled}"
+        assert cycled.get("success") is True, f"cycle_model 失败: {cycled}"
+        state_after_cycle = _request(proc, recorder, commands.build_get_state()).get("data") or {}
+        assert state_after_cycle.get("model"), f"cycle_model 后 get_state 缺少 model: {state_after_cycle}"
         cycled_thinking = _request(proc, recorder, commands.build_cycle_thinking_level())
-        assert cycled_thinking.get("command") == "cycle_thinking_level"
+        assert cycled_thinking.get("success") is True, f"cycle_thinking_level 失败: {cycled_thinking}"
 
         # 过小的会话被 pi 明确拒绝：响应仍是 type=response，success=false + error 字符串。
         compact = _request(proc, recorder, commands.build_compact(), allow_failure=True)
