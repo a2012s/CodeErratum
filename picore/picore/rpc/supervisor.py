@@ -20,6 +20,7 @@ from ..permissions import PermissionCenter, PermissionRequest
 from ..pi_version import ensure_supported
 from ..providers import KIND_SECRET, TIER_STANDARD, is_injectable, resolve
 from ..secrets import SecretStore
+from ..sessions import SessionStore
 from ..share import create_gist
 from . import events as event_utils
 from .commands import (
@@ -588,6 +589,10 @@ class ProjectRuntime:
         self.ensure_started()
         response = self.rpc.request(build_new_session())
         session_id = _extract_session_id(response)
+        if not session_id:
+            # 真实 pi 的 new_session 响应 data 只有 {"cancelled": false}，新 sessionId 得从
+            # get_state 读回来，否则 PiCore 会把旧 sessionId 继续当当前会话广播出去。
+            session_id = str(self.state_snapshot().get("sessionId") or "")
         with self._lock:
             if session_id:
                 self.session_id = session_id
@@ -597,21 +602,28 @@ class ProjectRuntime:
         self._publish(
             {"type": "session.created", "projectId": self.project_id, "sessionId": self.session_id or ""}
         )
-        return response
+        return {**response, "sessionId": self.session_id or ""}
 
     def switch_session(self, session_id: str) -> dict[str, Any]:
         self._require_writable()
         if not session_id:
             raise PimacError(ErrorCode.BAD_REQUEST, "必须提供 sessionId。")
+        path = SessionStore(self.settings.effective_sessions_root).session_path(session_id)
+        if not path.is_file():
+            raise PimacError(
+                ErrorCode.SESSION_NOT_FOUND,
+                "会话文件不存在。",
+                details={"sessionId": session_id},
+            )
         self.ensure_started()
-        response = self.rpc.request(build_switch_session(session_id))
+        response = self.rpc.request(build_switch_session(str(path)))
         with self._lock:
             self.session_id = session_id
             self.turn = None
             self.state = STATE_READY
         self._stream.reset(self.project_id)
         self._publish({"type": "session.switched", "projectId": self.project_id, "sessionId": session_id})
-        return response
+        return {**response, "sessionId": session_id}
 
     def compact(self, instructions: str | None = None) -> dict[str, Any]:
         self._require_writable()

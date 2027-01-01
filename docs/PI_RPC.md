@@ -10,13 +10,13 @@
 
 | 项目 | 事实 |
 |---|---|
-| 真实 `pi` 二进制 | **已三次联调**：0.3.1 用 pi 0.74 跑通 `pi --mode rpc`，据此修正了就绪握手、`prompt`/`steer` 字段名、turn 收尾（`turn_end` → `agent_end`）与增量外形（`assistantMessageEvent.delta`）四处，见 `CHANGELOG.md` 的 0.3.1 条目。2026-12-21 升级到 pi 1.10.0 后重跑真机回归（`picore/tests/test_real_pi.py` 3 passed / 1 skipped，权限往返该配置未触发故 skip）与 PiCore 完整链路：就绪握手（冷启动 0.2–0.35s）、`prompt` 流式增量、turn 收尾（`turn.ended{reason:"settled"}`）、`usage.message` / `usage.session` 均正常。2027-01-01 GitHub Actions `real-pi` workflow 在 pi 1.12.0 上用自定义百炼 provider（`PI_MODELS_JSON`）再次全量跑通，结果同为 3 passed / 1 skipped。本机 `pi` 现为 1.10.0（`/opt/homebrew/bin/pi`）；重跑真机回归见 `picore/tests/test_real_pi.py`（`PIMAC_REAL_PI_BIN` 存在时才跑，默认 skip）与 §6 |
+| 真实 `pi` 二进制 | **已四次联调**：0.3.1 用 pi 0.74 跑通 `pi --mode rpc`，据此修正了就绪握手、`prompt`/`steer` 字段名、turn 收尾（`turn_end` → `agent_end`）与增量外形（`assistantMessageEvent.delta`）四处，见 `CHANGELOG.md` 的 0.3.1 条目。2026-12-21 升级到 pi 1.10.0 后重跑真机回归与 PiCore 完整链路：就绪握手（冷启动 0.2–0.35s）、`prompt` 流式增量、turn 收尾（`turn.ended{reason:"settled"}`）、`usage.message` / `usage.session` 均正常。2027-01-01 GitHub Actions `real-pi` workflow 在 pi 1.12.0 上用自定义百炼 provider（`PI_MODELS_JSON`）再次全量跑通，结果 3 passed / 1 skipped。2027-01-02 新增真实 pi 控制面用例（`test_real_pi_control_plane_commands`，覆盖 `get_state` / `get_available_models` / `get_messages` / `get_session_stats` / 思考等级 / 会话命名 / `set_model` / `get_fork_messages` / `new_session` / `switch_session`），在本机 pi 1.10.0 实测通过，并发现并修复两处契约缺口：`switch_session` 只认 `sessionPath`（会话 `.jsonl` 绝对路径），`new_session` 响应不含 `sessionId`（需 `get_state` 回读）。本机 `pi` 现为 1.10.0（`/opt/homebrew/bin/pi`）；重跑真机回归见 `picore/tests/test_real_pi.py`（`PIMAC_REAL_PI_BIN` 存在时才跑，默认 skip）与 §6 |
 | 因此 | §1 / §2 用两档标注证据强度：**✅** = 真实 pi 实测结论（0.74 / 1.10.0 / 1.12.0）；**⚠️** = 只有 `picore/fake_pi/fake_pi.py`（RPC 模拟器）一条证据链，真机未逐条核过。别把 ⚠️ 读成"已验证" |
 | 探测机制 | `Engine.pi_version()`（`picore/picore/app.py`）执行 `pi --version`，5s 超时，取首行；失败返回 `None`，`/health` 的 `piAvailable` 为 `false` |
 | 启动命令 | 固定 `pi --mode rpc`（`picore/picore/config.py`），`PI_BIN` 可覆盖；指向 `.py` 脚本时用当前解释器执行（`config.py`） |
 | 就绪判定 | 首条合法 JSON 行或 `agent_ready`；20s 未就绪 → `PI_SPAWN_FAILED`（`picore/picore/rpc/process.py` 模块注释、`process.py` `wait_ready`） |
 
-结论先说：**主链路（就绪握手、`prompt` / `steer` 字段名、流式增量外形、turn 收尾）已按真实 pi 实测修正**（0.74 首测、1.10.0 复测、1.12.0 CI 再验通过），不再是纯 PRD 假设；但命令与事件表里仍有大量 ⚠️ 项只有 `fake_pi` 一条证据链。换 pi 版本或首次接入其他机器时，按 §6 逐项核对，任何一项对不上都会体现在命令/事件映射层。
+结论先说：**主链路（就绪握手、`prompt` / `steer` 字段名、流式增量外形、turn 收尾）与常用控制面命令（状态/模型清单/统计/思考等级/命名/新建与切换会话）已按真实 pi 实测修正**（0.74 首测、1.10.0 复测、1.12.0 CI 再验主链路），不再是纯 PRD 假设；但命令与事件表里仍有 ⚠️ 项只有 `fake_pi` 一条证据链。换 pi 版本或首次接入其他机器时，按 §6 逐项核对，任何一项对不上都会体现在命令/事件映射层。
 
 ---
 
@@ -30,17 +30,20 @@
 | `prompt` | `build_prompt` | `ProjectRuntime.prompt` | 无同步响应，靠事件流（`agent_start` … `turn_end` → `agent_end`） | `rpc.fire` | ✅ pi 0.74 实测（字段名是 `message`，不是 `text`） |
 | `steer` | `build_steer` | `ProjectRuntime.steer` | 同上，追加到进行中的 turn | `fire` | ✅ pi 0.74 实测（同上字段名） |
 | `abort` | `build_abort` | `ProjectRuntime.abort` | 以 `turn_end` → `agent_end` 收尾 | `fire` | ⚠️ 仅 fake_pi（fake 以 `agent_settled` 收尾） |
-| `get_messages` | `build_get_messages` | `ProjectRuntime.get_messages` | 同步响应，内容含消息数组 | `request`（30s 超时） | ⚠️ 仅 fake_pi |
-| `new_session` | `build_new_session` | `ProjectRuntime.new_session` | 同步响应，需能从响应里挖出 `sessionId` | `request` | ⚠️ 仅 fake_pi |
-| `switch_session` | `build_switch_session` | `ProjectRuntime.switch_session` | 同步响应 | `request` | ⚠️ 仅 fake_pi |
+| `get_messages` | `build_get_messages` | `ProjectRuntime.get_messages` | 同步响应 `data.messages` 数组 | `request`（30s 超时） | ✅ pi 1.10.0 实测 |
+| `new_session` | `build_new_session` | `ProjectRuntime.new_session` | 同步响应（真实 pi `data` 只有 `cancelled`，`sessionId` 需 `get_state` 回读；PiCore 已兜底回读并返回/广播） | `request` | ✅ pi 1.10.0 实测 |
+| `switch_session` | `build_switch_session` | `ProjectRuntime.switch_session` | 同步响应；请求参数是 `sessionPath`（会话 `.jsonl` 绝对路径），PiCore 按 `sessionId` 经 `SessionStore` 解析，文件不存在报 `SESSION_NOT_FOUND` | `request` | ✅ pi 1.10.0 实测（传 `sessionId` 会报 `startsWith` 异常） |
 | `compact` | `build_compact` | `ProjectRuntime.compact` | 同步响应 | `request` | ⚠️ 仅 fake_pi |
-| `get_available_models` | `build_get_available_models` | `ProjectRuntime.available_models` | 同步响应，模型清单 | `request` | ⚠️ 仅 fake_pi |
-| `set_model` / `cycle_model` | `build_set_model` / `build_cycle_model` | `ProjectRuntime.set_model` / `cycle_model` | 同步响应 + `session.state` 广播 | `request` | ⚠️ 仅 fake_pi |
-| `set_thinking_level` / `cycle_thinking_level` | `build_set_thinking_level` / `build_cycle_thinking_level` | 同名方法 | 同步响应 + `session.state` 广播 | `request` | ⚠️ 仅 fake_pi |
-| `set_session_name` | `build_set_session_name` | `ProjectRuntime.set_session_name` | 同步响应 + `session.renamed` 广播 | `request` | ⚠️ 仅 fake_pi |
+| `get_available_models` | `build_get_available_models` | `ProjectRuntime.available_models` | 同步响应 `data.models` 数组 | `request` | ✅ pi 1.10.0 实测 |
+| `set_model` | `build_set_model` | `ProjectRuntime.set_model` | 同步响应 + `session.state` 广播 | `request` | ✅ pi 1.10.0 实测（同当前模型设置） |
+| `cycle_model` | `build_cycle_model` | `ProjectRuntime.cycle_model` | 同步响应 + `session.state` 广播 | `request` | ⚠️ 仅 fake_pi |
+| `set_thinking_level` | `build_set_thinking_level` | `ProjectRuntime.set_thinking_level` | 同步响应 + `session.state` 广播 | `request` | ✅ pi 1.10.0 实测 |
+| `cycle_thinking_level` | `build_cycle_thinking_level` | `ProjectRuntime.cycle_thinking_level` | 同步响应 + `session.state` 广播 | `request` | ⚠️ 仅 fake_pi |
+| `set_session_name` | `build_set_session_name` | `ProjectRuntime.set_session_name` | 同步响应（真实 pi 先发 `session_info_changed` 事件）+ `session.renamed` 广播；PiCore 另补写 `session_info` 落盘 | `request` | ✅ pi 1.10.0 实测 |
 | `export_html` | `build_export_html` | `ProjectRuntime.export_html` | 同步响应（导出路径） | `request` | ⚠️ 仅 fake_pi |
-| `get_session_stats` | `build_get_session_stats` | `ProjectRuntime.session_stats` | 同步响应（统计数字） | `request` | ⚠️ 仅 fake_pi |
-| `get_fork_messages` / `fork` / `clone` | 同名 `build_*` | `ProjectRuntime.fork_messages` / `fork` / `clone` | 同步响应 | `request` | ⚠️ 仅 fake_pi |
+| `get_session_stats` | `build_get_session_stats` | `ProjectRuntime.session_stats` | 同步响应（统计数字，含 `tokens` / `contextUsage`） | `request` | ✅ pi 1.10.0 实测 |
+| `get_fork_messages` | `build_get_fork_messages` | `ProjectRuntime.fork_messages` | 同步响应 `data.messages` 数组 | `request` | ✅ pi 1.10.0 实测 |
+| `fork` / `clone` | 同名 `build_*` | `ProjectRuntime.fork` / `clone` | 同步响应 | `request` | ⚠️ 仅 fake_pi |
 | `extension_ui_response` | `build_ui_response` | `ProjectRuntime.deliver_permission` | 无同步响应 | `fire` | ⚠️ 仅 fake_pi |
 
 控制面命令（`get_available_models` 起到 `clone`）是 0.3.5 补的，macOS 会话菜单与设置页在用。它们的超时与错误码路径同其他 `request` 命令，没有单独的兜底分支。
@@ -57,13 +60,16 @@
 
 这条兜底是为"响应形状不保证"准备的：pi 0.74 的同步响应走第 1 条判据（`type == "result"`）即可命中；换版本、换命令时只要形状能被三条里任意一条击中，配对仍然成立。
 
+另外，`RpcClient.request` 除了 `type == "error"`，也把真实 pi 的 `{"type":"response","success":false,"error":"..."}` 当失败抛 `RPC_PARSE_ERROR`（`error` 可能是字符串，会保留到 `details.raw`）。此前只看 `type`，真实 pi 拒绝命令（例如空会话 `export_html` 返回 `Nothing to export yet`）会被当成成功返回。
+
 ### 1.2 参数形态与真机核对点
 
 | 核对项 | 当前实现 | 若 pi 不接受时的降级 |
 |---|---|---|
 | 图片字段名 | `images: [{mime, data, name?}]`（`commands.py` `prepare_images`） | 单张 >4MB 抛 `FILE_TOO_LARGE`；>2048px 只记 warning 不强缩（`commands.py`、`commands.py`）——若 pi 拒收大图，客户端先缩，服务端不兜底转码 |
 | 单轮并发 | `prompt` 时已有 turn → `AGENT_BUSY`（`supervisor.py`） | 不支持并行多轮；只能 `steer` 追加或 `abort` |
-| `sessionId` 字段位置 | `_extract_session_id`（`supervisor.py`）从响应多个候选键里找 | 找不到就保留原 `sessionId`，不影响主流程 |
+| `sessionId` 字段位置 | `_extract_session_id`（`supervisor.py`）从响应多个候选键里找；`new_session` 取不到时再发一次 `get_state` 回读真实 `sessionId` | 回读也取不到就保留原 `sessionId` |
+| `switch_session` 参数名 | 真实 pi 只认 `sessionPath`（会话 `.jsonl` 绝对路径）；PiCore 用 `SessionStore.session_path(session_id)` 解析后发送，文件不存在报 `SESSION_NOT_FOUND`（404） | 无降级：参数名不对真实 pi 会返回 `success:false`（`reading 'startsWith'`），旧实现正是如此 |
 
 ---
 
@@ -104,7 +110,7 @@
 |---|---|---|---|---|
 | 1 | FR-201 流式对话 | `message_update` 增量 | 增量字段名、增量粒度 | 类型名不匹配则该帧丢弃；整段也可被切片；`stream.ring_size`=8192 支持补发 |
 | 2 | FR-202 中止 | `abort` + `turn_end` / `agent_end` | `abort` 后是否必发收尾事件（真机已认出 `agent_end`，但 abort 路径未专门压测） | 未发则 UI 停在"运行中"，用户可再次 abort；服务端不伪造 `turn.ended`（避免假结束） |
-| 3 | FR-301 会话切换 | `new_session` / `switch_session` 同步响应 | 响应结构、`sessionId` 字段名 | `_extract_session_id` 多键兜底（`supervisor.py`）；取不到就沿用旧值 |
+| 3 | FR-301 会话切换 | `new_session` / `switch_session` 同步响应 | 已由真实 pi 1.10.0 用例覆盖：`new_session` 响应不带 `sessionId`（回读 `get_state`）；`switch_session` 必须传 `sessionPath` | `_extract_session_id` 多键兜底 + `get_state` 回读；会话文件不存在返回 `SESSION_NOT_FOUND` |
 | 4 | FR-302 历史消息 | `get_messages` | 返回体结构（消息数组位置） | 原样透传给客户端 `messages.result`，不在服务端重组；前端按 schema 宽松解析 |
 | 5 | FR-303 压缩 | `compact` | 是否存在该命令、响应形态 | 命令照发；若 pi 返回 `error`，`request` 抛 `RPC_PARSE_ERROR` 并把 pi 的错误文本透出 |
 | 6 | FR-401~406 权限确认 | `extension_ui_request` / `extension_ui_response` | 事件字段名（`method`/`kind`/`uiType`）、回答字段名 | 三字段都试；四类 kind 归一化；无法归一化 → `event(ui.unsupported)` + 审计，不静默吞 |

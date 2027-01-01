@@ -18,9 +18,11 @@ pi 版本的私有实现。用例失败即说明"文档与真机不一致"，应
 
 from __future__ import annotations
 
+import json
 import os
 import threading
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
@@ -119,6 +121,16 @@ def _diag(proc: PiProcess, recorder: Recorder) -> str:
     )
 
 
+def _request(proc: PiProcess, recorder: Recorder, request: dict[str, Any], timeout: float = RESPONSE_TIMEOUT) -> dict[str, Any]:
+    """发一条同步控制面命令并等到同 id 的回包；真实 pi 拒绝时 success 为 false。"""
+    proc.send(request)
+    reply = recorder.wait(lambda item: item.get("id") == request["id"], timeout=timeout)
+    assert reply is not None, f"{request['type']} 在 {timeout}s 内无回包\n{_diag(proc, recorder)}"
+    assert commands.is_response(reply), f"{request['type']} 回包不能被 is_response 识别: {reply}"
+    assert reply.get("success") is not False, f"{request['type']} 被真实 pi 拒绝: {reply}"
+    return reply
+
+
 # --------------------------------------------------------------------------
 # 1. 握手
 # --------------------------------------------------------------------------
@@ -207,3 +219,94 @@ def test_real_pi_permission_roundtrip(pi: Any) -> None:
 
     settled = recorder.wait_type("agent_settled", timeout=TURN_TIMEOUT)
     assert settled is not None or proc.alive, _diag(proc, recorder)
+
+
+# --------------------------------------------------------------------------
+# 5. 控制面命令：真实 pi 回包形状与切换会话契约
+# --------------------------------------------------------------------------
+def test_real_pi_control_plane_commands(pi: Any) -> None:
+    """get_state / models / stats / thinking / rename / set_model / new_session / switch_session。
+
+    这组用例锁住 PiCore 依赖的真实 pi 契约：控制面响应是
+    ``{"type":"response","success":..,"data":{..}}``；``new_session`` 的 data 不带
+    sessionId（需 get_state 回读）；``switch_session`` 只认 ``sessionPath``。
+    """
+    proc, recorder = pi
+    assert proc.wait_ready(timeout=READY_TIMEOUT), _diag(proc, recorder)
+
+    state = _request(proc, recorder, commands.build_get_state())
+    data = state.get("data") or {}
+    old_session_id = str(data.get("sessionId") or "")
+    old_session_file = str(data.get("sessionFile") or "")
+    assert old_session_id, f"get_state 缺少 sessionId: {state}"
+    assert old_session_file, f"get_state 缺少 sessionFile: {state}"
+    # 真实 pi 没发过消息前不会落盘会话文件；这里写一个最小 header 模拟已存在的历史会话，
+    # 才能验证 switch_session 真正切回旧会话（而不是静默新建空会话）。
+    old_path = Path(old_session_file)
+    old_path.parent.mkdir(parents=True, exist_ok=True)
+    old_path.write_text(
+        json.dumps(
+            {
+                "type": "session",
+                "version": 3,
+                "id": old_session_id,
+                "timestamp": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+                "cwd": str(old_path.parent),
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    try:
+        _assert_real_pi_control_plane(proc, recorder, state, old_session_id, old_session_file)
+    finally:
+        old_path.unlink(missing_ok=True)
+
+
+def _assert_real_pi_control_plane(
+    proc: PiProcess,
+    recorder: Recorder,
+    state: dict[str, Any],
+    old_session_id: str,
+    old_session_file: str,
+) -> None:
+    data = state.get("data") or {}
+
+    models = _request(proc, recorder, commands.build_get_available_models())
+    model_list = (models.get("data") or {}).get("models")
+    assert isinstance(model_list, list), f"get_available_models data.models 不是数组: {models}"
+
+    messages = _request(proc, recorder, commands.build_get_messages())
+    assert isinstance((messages.get("data") or {}).get("messages"), list), f"get_messages 形状不符: {messages}"
+
+    stats = _request(proc, recorder, commands.build_get_session_stats())
+    stats_data = stats.get("data") or {}
+    assert stats_data.get("sessionId") == old_session_id, f"get_session_stats sessionId 不符: {stats}"
+    assert isinstance(stats_data.get("tokens"), dict), f"get_session_stats 缺少 tokens: {stats}"
+
+    _request(proc, recorder, commands.build_set_thinking_level("low"))
+    _request(proc, recorder, commands.build_set_session_name("real-pi-control-test"))
+
+    model = data.get("model") or {}
+    provider = str(model.get("provider") or "")
+    model_id = str(model.get("id") or "")
+    assert provider and model_id, f"get_state.model 缺少 provider/id: {state}"
+    _request(proc, recorder, commands.build_set_model(provider, model_id))
+
+    forks = _request(proc, recorder, commands.build_get_fork_messages())
+    assert isinstance((forks.get("data") or {}).get("messages"), list), f"get_fork_messages 形状不符: {forks}"
+
+    new_reply = _request(proc, recorder, commands.build_new_session())
+    assert new_reply.get("success") is True, f"new_session 未成功: {new_reply}"
+    after_new = (_request(proc, recorder, commands.build_get_state()).get("data") or {})
+    new_session_id = str(after_new.get("sessionId") or "")
+    assert new_session_id and new_session_id != old_session_id, (
+        f"new_session 后 get_state.sessionId 未变化: old={old_session_id} new={new_session_id}"
+    )
+
+    # switch_session 的真实参数名是 sessionPath；传 sessionId 会报 startsWith 异常。
+    _request(proc, recorder, commands.build_switch_session(old_session_file))
+    after_switch = (_request(proc, recorder, commands.build_get_state()).get("data") or {})
+    assert after_switch.get("sessionId") == old_session_id, (
+        f"switch_session 后未回到旧会话: {after_switch}"
+    )

@@ -465,3 +465,49 @@ def test_new_commands_present_in_schema() -> None:
     control = set(schema["x-message-families"]["control"])
     for msg_type in ("fork_session", "clone_session", "get_fork_messages", "share_session", "get_session_tree"):
         assert msg_type in control
+
+
+def test_switch_session_sends_session_path_and_returns_session_id(
+    branch_client: TestClient, branch_engine: Engine, branch_headers: dict[str, str], branch_project: str
+) -> None:
+    """真实 pi 的 switch_session 只认 sessionPath：PiCore 必须解析成文件路径再发。"""
+    with branch_client.websocket_connect(_ws_url(branch_engine)) as ws:
+        hello = _hello(ws)
+        assert hello["type"] == "hello.ack"
+        old_session = str(_state(ws, branch_project)["sessionId"])
+        _run_turn(ws, branch_project, "create a persisted session")
+
+        ws.send_text(json.dumps({"type": "new_session", "id": "new-1", "projectId": branch_project}))
+        created, _ = _drain(ws, _is_action("new_session"))
+        assert created["sessionId"] and created["sessionId"] != old_session
+        assert _state(ws, branch_project)["sessionId"] == created["sessionId"]
+
+        ws.send_text(
+            json.dumps(
+                {"type": "switch_session", "id": "switch-1", "projectId": branch_project, "sessionId": old_session}
+            )
+        )
+        switched, _ = _drain(ws, _is_action("switch_session"))
+        assert switched["sessionId"] == old_session
+        assert switched["result"]["sessionId"] == old_session
+        assert _state(ws, branch_project)["sessionId"] == old_session
+
+
+def test_switch_session_rejects_unknown_session_file(
+    branch_client: TestClient, branch_engine: Engine, branch_project: str
+) -> None:
+    """不存在的会话在调用 pi 之前就报 SESSION_NOT_FOUND（404）。"""
+    with branch_client.websocket_connect(_ws_url(branch_engine)) as ws:
+        assert _hello(ws)["type"] == "hello.ack"
+        ws.send_text(
+            json.dumps(
+                {
+                    "type": "switch_session",
+                    "id": "switch-missing",
+                    "projectId": branch_project,
+                    "sessionId": "missing-session-id",
+                }
+            )
+        )
+        frame, _ = _drain(ws, lambda item: item.get("type") == "error")
+        assert frame["error"]["code"] == "SESSION_NOT_FOUND"
