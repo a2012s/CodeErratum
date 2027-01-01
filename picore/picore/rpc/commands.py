@@ -55,8 +55,11 @@ def build_new_session(*, request_id: str | None = None) -> dict[str, Any]:
     return {"type": "new_session", "id": request_id or new_id("newsession-")}
 
 
-def build_switch_session(session_id: str, *, request_id: str | None = None) -> dict[str, Any]:
-    return {"type": "switch_session", "id": request_id or new_id("switch-"), "sessionId": session_id}
+def build_switch_session(session_path: str, *, request_id: str | None = None) -> dict[str, Any]:
+    # 真实 pi 的 switch_session 读 sessionPath（会话 .jsonl 绝对路径），传 sessionId 会抛
+    # "Cannot read properties of undefined (reading 'startsWith')"；sessionId → path 的解析在
+    # ProjectRuntime.switch_session 里通过 SessionStore 完成。
+    return {"type": "switch_session", "id": request_id or new_id("switch-"), "sessionPath": session_path}
 
 
 def build_compact(instructions: str | None = None, *, request_id: str | None = None) -> dict[str, Any]:
@@ -277,13 +280,17 @@ class RpcClient:
                     retryable=True,
                 )
             response = waiter.response or {}
-            if str(response.get("type")) == "error":
-                error = response.get("error") or {}
-                raise PimacError(
-                    ErrorCode.RPC_PARSE_ERROR,
-                    str(error.get("message") or "pi 返回错误。"),
-                    details=error if isinstance(error, dict) else {"raw": error},
-                )
+            # 真实 pi 的命令拒绝走 {"type":"response","success":false,"error":"..."}，
+            # 不是 type=error；只看 type 会把失败当成功（例如不存在的模型、空会话 export_html）。
+            if str(response.get("type")) == "error" or response.get("success") is False:
+                error = response.get("error")
+                if isinstance(error, Mapping):
+                    message = str(error.get("message") or "pi 返回错误。")
+                    details = dict(error)
+                else:
+                    message = str(error or "pi 返回错误。")
+                    details = {"raw": error}
+                raise PimacError(ErrorCode.RPC_PARSE_ERROR, message, details=details)
             return response
         finally:
             with self._lock:

@@ -248,10 +248,11 @@ class FakePi:
             self._reply(request_id, {"sessionId": self.session_id})
             return None
         if msg_type == "switch_session":
-            session_id = str(message.get("sessionId") or "")
-            if not session_id:
-                self._reply_error(request_id, "sessionId 缺失", code="BAD_REQUEST")
+            raw_path = str(message.get("sessionPath") or "")
+            if not raw_path:
+                self._reply_error(request_id, "sessionPath 缺失", code="BAD_REQUEST")
                 return None
+            session_id = Path(raw_path).stem
             with self._lock:
                 self.session_id = session_id
                 self.messages = self._load_session(session_id)

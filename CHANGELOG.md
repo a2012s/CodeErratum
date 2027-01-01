@@ -44,6 +44,14 @@
   - Web 手机端补齐会话操作、变更操作、通知与运行态控制；`protocol/fixtures/messages.json` 按 schema 重新生成（56 条）。
 - **测试与文档**：新增 `picore/tests/test_workflow_ops.py`（10 例：崩溃收尾、模型/思考/steer 往返、Plan 前缀不改广播原文、git stage/commit/revert、reveal 路径越界拒绝、检查点创建/列表/回退、worktree 登记项目、收件箱汇总）、`web/tests/usage.test.ts`（7 例）与 `macos/Tests/PiMacKitTests/WorkflowModelsTests.swift`（6 例：session.state / get_available_models / 检查点 / 收件箱解码与缺字段容忍）；`docs/PROTOCOL.md` 补 §3.1.2「Plan 模式、检查点与崩溃收尾」与新增路由；`protocol/bridge.schema.json` 新增 `$defs.setPlanMode`、`sessionState.planMode`、`event` 枚举 `checkpoint.created`。
 
+### 修复
+
+- **真实 pi 控制面契约（`switch_session` / `new_session` / `success:false`）**：新增 `test_real_pi_control_plane_commands` 在本机 pi 1.10.0 实测 `get_state`、`get_available_models`、`get_messages`、`get_session_stats`、`set_thinking_level`、`set_session_name`、`set_model`、`get_fork_messages`、`new_session`、`switch_session`，发现并修复三处真实 pi 契约缺口：
+  - `switch_session` 只认 `sessionPath`（会话 `.jsonl` 绝对路径），旧实现传 `sessionId` 必然报 `Cannot read properties of undefined (reading 'startsWith')`；`ProjectRuntime.switch_session` 现在先用 `SessionStore.session_path` 按 `sessionId` 解析文件、不存在报 404 `SESSION_NOT_FOUND`，再发送 `sessionPath`，并返回 `sessionId` 供 WS 结果帧回传。
+  - 真实 pi 的 `new_session` 响应 `data` 只有 `{"cancelled": false}`，不带 `sessionId`；`ProjectRuntime.new_session` 取不到时再发 `get_state` 回读并把新 `sessionId` 返回/广播。
+  - `RpcClient.request` 此前只把 `type == "error"` 当失败，真实 pi 的 `{"type":"response","success":false,"error":"..."}`（字符串 error）会被当作成功返回；现在统一抛 `RPC_PARSE_ERROR` 并保留 `details.raw`。
+  - `fake_pi` 的 `switch_session` 同步改为只认 `sessionPath`；新增 `picore/tests/test_rpc_client.py`（2 例）与 `test_session_branching.py` 的切换会话/缺失会话两例；`real-pi` workflow 免费契约层（`skip_model_turns=true`）一并跑 `control_plane`；`docs/PI_RPC.md` 更新已实测命令状态与参数说明。
+
 ### 文档
 
 - 修正过期描述：`AGENTS.md` 与 `docs/PI_RPC.md` 里「pi 版本门禁未落地、全仓无抛出点」已与实现不符（`pi_version.ensure_supported` 已在 `Supervisor.start()` spawn 前拦截），改为准确说明及其放行边界；`README.en.md` 补上用量汇总 / Git 分支与历史 / 回收站入口与最新测试计数（pytest 440、swift 125、vitest 437）。
