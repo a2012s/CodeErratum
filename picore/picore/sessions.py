@@ -205,28 +205,40 @@ class SessionStore:
         return session_id
 
     def session_path(self, session_id: str) -> Path:
-        """按 id 定位会话文件：先看根目录扁平布局，再递归找 ``<project-slug>/``。"""
+        """按 id 定位会话文件：先看根目录扁平布局，再递归找 ``<project-slug>/``。
+
+        真实 pi 1.x 的会话文件名是 ``<timestamp>_<sessionId>.jsonl``，而 header 里的
+        ``id`` 才是 pi 的 ``sessionId``（例如 ``get_state.sessionId``）。因此匹配顺序：
+        1. 根目录扁平 ``<id>.jsonl``（旧布局 / fake_pi / 测试夹具）；
+        2. 递归文件名 stem 等于 id 或以 ``_<id>`` 结尾（真实 pi 命名）；
+        3. 兜底读 header 的 ``sessionId`` 字段（改名或手工复制的文件）。
+        """
         self._validate_id(session_id)
         root = self.root.resolve()
         flat = (self.root / f"{session_id}.jsonl").resolve()
         ensure_within(root, flat)
         if flat.is_file():
             return flat
-        best: Path | None = None
-        best_mtime = -1.0
-        for candidate in _iter_session_files(self.root):
-            if candidate.stem != session_id:
-                continue
-            try:
-                resolved = ensure_within(root, candidate.resolve())
-            except PimacError:
-                continue
-            if not resolved.is_file():
-                continue
-            mtime = resolved.stat().st_mtime
-            if best is None or mtime > best_mtime:
-                best = resolved
-                best_mtime = mtime
+
+        def _pick(predicate) -> Path | None:
+            best: Path | None = None
+            best_mtime = -1.0
+            for candidate in _iter_session_files(self.root):
+                try:
+                    resolved = ensure_within(root, candidate.resolve())
+                except PimacError:
+                    continue
+                if not resolved.is_file() or not predicate(resolved):
+                    continue
+                mtime = resolved.stat().st_mtime
+                if best is None or mtime > best_mtime:
+                    best = resolved
+                    best_mtime = mtime
+            return best
+
+        best = _pick(lambda path: path.stem == session_id or path.stem.endswith(f"_{session_id}"))
+        if best is None:
+            best = _pick(lambda path: _extract_meta(_read_head(path)).get("sessionId") == session_id)
         # 找不到时返回根目录候选路径，保持既有调用方 ``not path.exists()`` 的语义。
         return best if best is not None else flat
 
@@ -245,13 +257,15 @@ class SessionStore:
         for path in _iter_session_files(self.root):
             if not path.is_file():
                 continue
-            session_id = path.stem
             try:
                 resolved = ensure_within(root, path.resolve())
             except PimacError:
                 continue
             head = _read_head(resolved)
             meta = _apply_session_name(_extract_meta(head), _read_tail(resolved))
+            # canonical sessionId 优先取 header：真实 pi 文件名带时间戳前缀，但 pi 的
+            # ``get_state.sessionId`` / ``session_switched`` 事件给的都是 header 里的 id。
+            session_id = str(meta.get("sessionId") or path.stem)
             title = meta.get("title") or session_id
             if keyword_lower and keyword_lower not in title.lower() and keyword_lower not in session_id.lower():
                 continue

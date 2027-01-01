@@ -46,6 +46,10 @@
 
 ### 修复
 
+- **真实 pi 会话 ID 统一（文件名带时间戳前缀 + canonical header id）**：真实 pi 1.x 的会话文件是 `<sessionsRoot>/<cwd-slug>/<timestamp>_<uuid>.jsonl`，而 `get_state.sessionId` 是 header 里的 `id`（uuid）；旧 `SessionStore` 只用文件 stem 当 sessionId，列表返回带时间戳的 stem，与 `switch_session` 的 canonical id / open-session 保护对不上。现改为：
+  - `SessionStore.list_sessions` 优先取 header `id`（`sessionId`）作为 canonical session_id（旧扁平布局与 fake_pi 结果不变）。
+  - `SessionStore.session_path` 解析顺序：根目录 `<id>.jsonl` → 递归 stem 等于 id 或以 `_<id>` 结尾 → 兜底读 header `sessionId`；转录、改名写回、删除与开关保护共用同一套解析。
+  - 新增 `picore/tests/test_session_real_layout.py`（3 例：真实文件名布局列表/路径/转录/改名、无关文件名 header 兜底、open-session 保护）；`test_real_pi.py` 新增 `test_real_pi_picore_session_switch`，在隔离 HOME 中用真实 pi 跑 PiCore Engine，验证 `new_session` 返回新 ID、真实布局列表按 header id 列出、`switch_session` 能切回旧会话且 `state_snapshot().sessionId == runtime.session_id`；`real-pi.yml` 免费契约层一并跑 `picore_session`。
 - **真实 pi 控制面契约（`switch_session` / `new_session` / `success:false`）**：新增 `test_real_pi_control_plane_commands` 在本机 pi 1.10.0 实测 `get_state`、`get_available_models`、`get_messages`、`get_session_stats`、`set_thinking_level`、`set_session_name`、`set_model`、`get_fork_messages`、`new_session`、`switch_session`，发现并修复三处真实 pi 契约缺口：
   - `switch_session` 只认 `sessionPath`（会话 `.jsonl` 绝对路径），旧实现传 `sessionId` 必然报 `Cannot read properties of undefined (reading 'startsWith')`；`ProjectRuntime.switch_session` 现在先用 `SessionStore.session_path` 按 `sessionId` 解析文件、不存在报 404 `SESSION_NOT_FOUND`，再发送 `sessionPath`，并返回 `sessionId` 供 WS 结果帧回传。
   - 真实 pi 的 `new_session` 响应 `data` 只有 `{"cancelled": false}`，不带 `sessionId`；`ProjectRuntime.new_session` 取不到时再发 `get_state` 回读并把新 `sessionId` 返回/广播。

@@ -107,7 +107,7 @@ jobs:
           if [ "${SKIP_TURNS}" = "true" ]; then
             # 只跑契约层（握手 / 同步命令），不打模型
             cd picore && PIMAC_REAL_PI_BIN="${REAL_PI}" \
-              python -m pytest -o addopts="" -q -k "reaches_ready or get_messages or control_plane" tests/test_real_pi.py
+              python -m pytest -o addopts="" -q -k "reaches_ready or get_messages or control_plane or picore_session" tests/test_real_pi.py
           else
             cd picore && PIMAC_REAL_PI_BIN="${REAL_PI}" \
               python -m pytest -o addopts="" -q tests/test_real_pi.py

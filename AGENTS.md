@@ -36,7 +36,7 @@ semgrep --config semgrep/pi-guard.yml --severity ERROR --error --quiet   # 安�
 按语言各跑一次，改哪端跑哪端（三端都动就都跑）：
 
 ```bash
-cd picore && .venv/bin/python -m pytest -q          # 456 个用例（451 passed + 5 skipped），全绿
+cd picore && .venv/bin/python -m pytest -q          # 460 个用例（454 passed + 6 skipped），全绿
 cd macos && swift build && swift test               # 133 个用例
 cd web && npx tsc --noEmit && npx vitest run        # 463 个单测 / 32 个文件
 ```
@@ -65,7 +65,7 @@ cd web && npx tsc --noEmit && npx vitest run        # 463 个单测 / 32 个文�
 - **Web 组件覆盖仍不厚**：`web/tests/` 32 个文件 463 个用例，`lib/` 与 `state/` 的纯逻辑已较密，UI 层覆盖首屏、聊天渲染、连接表单、文件/改动/检查点/工作树四页签、会话抽屉、行内 Markdown、用量面板、回收站与后台任务面板；但 sheet 内二级交互仍有盲区，且只出覆盖率报告、不设 thresholds 门槛。
 - **Swift 侧只有 `swift test`（133 个用例）+ 架构检查**：没有 semgrep 规则（semgrep 对 Swift 支持差）。视图层行为（含侧栏右键菜单、各类 sheet）靠人工点击验证，没有 UI 自动化。
 - **协议一致性只是单侧报警**：`schema ↔ fixtures` 有硬门禁（`scripts/gen-protocol-fixtures.mjs --check`，CI 与 `check-all.sh` 都跑）；但 `schema ↔ 三端实现` 仍靠 Python 侧 `test_schema.py` / `test_schema_fixtures.py` 与三端各自的 fixture 契约测试，没有"三端对同一 fixture 输出逐字段一致"的交叉断言。**已评估不做**：文本比对误报率高（157 个必填字段实例里 TS 缺 10、Swift 缺 5，逐条查都是合法省略——`clientKind` 在 `client.ts` 字面量里、`setPlanMode.enabled` 是函数参数），行为级比对要三端各自导出规范化 JSON（Swift 需模型补 `Encodable`、TS 需运行时归一化层），成本远高于收益。理由与数据见 `docs/AI_QUALITY_RULES.md` §4。
-- **pi 真机覆盖有限**：`picore/tests/test_real_pi.py` 默认 skip（需 `PIMAC_REAL_PI_BIN`）。0.3.1 用 pi 0.74 联调过主链路（就绪、`prompt`/`steer`、增量、turn 收尾）；2027-01-01 GitHub Actions `real-pi` workflow 用 pi 1.12.0 + 百炼自定义 provider（`PI_MODELS_JSON`）跑通全量，结果 3 passed / 1 skipped（权限往返该配置未触发故 skip）；2027-01-02 新增控制面用例在本机 pi 1.10.0 实测覆盖 `get_state` / `get_available_models` / `get_messages` / `get_session_stats` / 思考等级 / 会话命名 / `set_model` / `get_fork_messages` / `new_session` / `switch_session`（并修正 `switch_session` 必须传 `sessionPath`、`new_session` 需回读 `sessionId`）；更多命令（`abort` / `compact` / `cycle_*` / `export_html` / `fork` / `clone`）与事件仍只有 `fake_pi` 一条证据链，逐项状态见 `docs/PI_RPC.md` 的 ✅ / ⚠️ 标注。
+- **pi 真机覆盖有限**：`picore/tests/test_real_pi.py` 默认 skip（需 `PIMAC_REAL_PI_BIN`）。0.3.1 用 pi 0.74 联调过主链路（就绪、`prompt`/`steer`、增量、turn 收尾）；2027-01-01 GitHub Actions `real-pi` workflow 用 pi 1.12.0 + 百炼自定义 provider（`PI_MODELS_JSON`）跑通全量，结果 3 passed / 1 skipped（权限往返该配置未触发故 skip）；2027-01-02 新增控制面用例与本机 PiCore 集成用例（`test_real_pi_picore_session_switch`）在 pi 1.10.0 实测覆盖 `get_state` / `get_available_models` / `get_messages` / `get_session_stats` / 思考等级 / 会话命名 / `set_model` / `get_fork_messages` / `new_session` / `switch_session`（并修正 `switch_session` 必须传 `sessionPath`、`new_session` 需回读 `sessionId`，统一真实 pi 会话 header id 与文件名布局）；更多命令（`abort` / `compact` / `cycle_*` / `export_html` / `fork` / `clone`）与事件仍只有 `fake_pi` 一条证据链，逐项状态见 `docs/PI_RPC.md` 的 ✅ / ⚠️ 标注。
 - **pi 版本门禁已落地，但只对可解析版本生效**：`Supervisor.start()` spawn 前走 `pi_version.ensure_supported`（`>= 0.74` 且主版本 `<= 1`，不支持则 503 `PI_VERSION_UNSUPPORTED` 并写 `last_error` 与审计）；`pi --version` 解析不出（包装脚本、自编译版）时**放行**，交给 `PI_NOT_FOUND` / `PI_SPAWN_FAILED` 报；真实 pi 已实测 0.74、1.10.0（本机）与 1.12.0（CI）。
 - **后台任务为 PiCore 本地扩展契约（B5）**：真实 pi 1.x 仍无后台任务 RPC，因此由 `picore/picore/tasks.py` 直接管理子进程（argv 直传不经 shell，输出只留尾部 64 KiB，生命周期随 PiCore 进程、重启清空），经 `/api/tasks` 与 `event:task.updated` 暴露；UI 入口受 `hello.ack.capabilities.backgroundTasks` 门控。
 - **打包与分发没闭环**：本机无代码签名身份，只能 ad-hoc 签名，不能正式签名 / 公证 / 出 DMG，「下载即用」未成立。
