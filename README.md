@@ -102,7 +102,7 @@
 四条真实验收命令，均在仓库根目录下执行：
 
 ```bash
-# 1) Python 核心（461 个用例：454 通过 + 7 跳过；跳过的 7 个是需要真 pi 的 test_real_pi）
+# 1) Python 核心（463 个用例：456 通过 + 7 跳过；跳过的 7 个是需要真 pi 的 test_real_pi）
 cd picore && .venv/bin/python -m pytest -p no:cacheprovider
 
 # 2) macOS 客户端（133 个用例）
@@ -122,7 +122,7 @@ cd web && PATH=/opt/homebrew/bin:$PATH node scripts/e2e-smoke.mjs
 - 验收探针：`picore/.venv/bin/python scripts/acceptance-probe.py --md 2>/dev/null` 输出一份量化报告（环境快照、冷启动握手耗时、N 项目并发 RSS、端口冲突时的报错质量），把 `docs/HUMAN-ACCEPTANCE.md` 里能自动化的那几项变成可重复测量；它用 `fake_pi` 起子进程，所以 RSS 代表 PiMac 包装层开销，不含模型推理。
 - 打包 `PiMac.app`：`bash deploy/make_app_bundle.sh`（组装 + `plutil -lint` + ad-hoc 签名，末尾打印绝对路径），细节见 §5.3。
 - Web 冒烟可单跑场景：`node scripts/e2e-smoke.mjs --only pair` / `--only reconnect` / `--only readonly` / `--only rw`；工作目录默认 `${TMPDIR}/pimac-web-e2e`，产物默认 `${WORK}/artifacts`。
-- 最近一次实测（2027-01-01）：pytest `454 passed, 7 skipped`；`swift test` `Executed 133 tests, 0 failures`；`vitest run` `463 passed (32 files)`；真机 pi 回归 `3 passed, 1 skipped`（pi 1.10.0）；`node scripts/check-arch.mjs --diff`、`check-baseline-growth.mjs`、`check-doc-refs.mjs`、`check-version.mjs`、`gen-protocol-fixtures.mjs --check`、`check-event-coverage.mjs` 全绿。
+- 最近一次实测（2027-01-01）：pytest `456 passed, 7 skipped`；`swift test` `Executed 133 tests, 0 failures`；`vitest run` `463 passed (32 files)`；真机 pi 回归 `3 passed, 1 skipped`（pi 1.10.0）；`node scripts/check-arch.mjs --diff`、`check-baseline-growth.mjs`、`check-doc-refs.mjs`、`check-version.mjs`、`gen-protocol-fixtures.mjs --check`、`check-event-coverage.mjs` 全绿。
 
 ---
 

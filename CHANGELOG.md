@@ -46,6 +46,7 @@
 
 ### 修复
 
+- **`cycle_model` / `cycle_thinking_level` 审计 detail 留空**：真实 pi 1.12.0 的两个命令响应 `data` 为 `null`，旧实现直接从 `data.model` / `data.level` 取值，审计日志会写成空字符串或缺少 `modelId` / `provider`。现在先 `_publish_state()` 再记审计：响应没给值时回退到随后 `get_state` 的生效模型与思考等级（响应给了值仍以响应为准）；新增 `picore/tests/test_cycle_audit.py`（2 例，修复前两例均 FAIL：`{'cycle': 'model'}` 缺 `modelId`/`provider`、`{'level': ''}`）。
 - **真实 pi 会话 ID 统一（文件名带时间戳前缀 + canonical header id）**：真实 pi 1.x 的会话文件是 `<sessionsRoot>/<cwd-slug>/<timestamp>_<uuid>.jsonl`，而 `get_state.sessionId` 是 header 里的 `id`（uuid）；旧 `SessionStore` 只用文件 stem 当 sessionId，列表返回带时间戳的 stem，与 `switch_session` 的 canonical id / open-session 保护对不上。现改为：
   - `SessionStore.list_sessions` 优先取 header `id`（`sessionId`）作为 canonical session_id（旧扁平布局与 fake_pi 结果不变）。
   - `SessionStore.session_path` 解析顺序：根目录 `<id>.jsonl` → 递归 stem 等于 id 或以 `_<id>` 结尾 → 兜底读 header `sessionId`；转录、改名写回、删除与开关保护共用同一套解析。
@@ -58,7 +59,7 @@
 
 ### 测试
 
-- **真实 pi 剩余控制面命令覆盖**：`picore/tests/test_real_pi.py` 新增 `test_real_pi_control_plane_session_ops`，在隔离 HOME 的持久化会话（离线构造真实 v3 JSONL）上用真实 pi 1.10.0 验证 `abort`（空闲同步响应）、`cycle_model`、`cycle_thinking_level`、`export_html`（导出 HTML 落盘）、`get_fork_messages` / `fork`、`clone` 成功路径，以及 `compact` 的明确拒绝路径（`success:false, error:"Nothing to compact (session too small)"`）；`test_real_pi_picore_session_switch` 扩展验证 PiCore `export_html` / `clone_session` / `fork_session` 的真实 pi 往返；抽 `_child_env` / `_isolated_home` / `_persisted_session_records` 复用辅助；`real-pi.yml` 免费契约层加跑 `session_ops`；`docs/PI_RPC.md` 同步命令状态（pytest 461 = 454 passed + 7 skipped）。GitHub 免费契约层在 pi 1.12.0 上发现 `cycle_model` 响应 `data` 为 `null`（与 `cycle_thinking_level` 一致），断言改为以随后的 `get_state` 为准。
+- **真实 pi 剩余控制面命令覆盖**：`picore/tests/test_real_pi.py` 新增 `test_real_pi_control_plane_session_ops`，在隔离 HOME 的持久化会话（离线构造真实 v3 JSONL）上用真实 pi 1.10.0 验证 `abort`（空闲同步响应）、`cycle_model`、`cycle_thinking_level`、`export_html`（导出 HTML 落盘）、`get_fork_messages` / `fork`、`clone` 成功路径，以及 `compact` 的明确拒绝路径（`success:false, error:"Nothing to compact (session too small)"`）；`test_real_pi_picore_session_switch` 扩展验证 PiCore `export_html` / `clone_session` / `fork_session` 的真实 pi 往返；抽 `_child_env` / `_isolated_home` / `_persisted_session_records` 复用辅助；`real-pi.yml` 免费契约层加跑 `session_ops`；`docs/PI_RPC.md` 同步命令状态。GitHub 免费契约层在 pi 1.12.0 上发现 `cycle_model` 响应 `data` 为 `null`（与 `cycle_thinking_level` 一致），断言改为以随后的 `get_state` 为准；并补 `test_cycle_audit.py` 2 例锁住 PiCore 审计 detail 的状态回退（pytest 463 = 456 passed + 7 skipped）。
 
 ### 文档
 

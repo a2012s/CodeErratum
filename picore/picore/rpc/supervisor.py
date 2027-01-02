@@ -833,6 +833,12 @@ class ProjectRuntime:
         if isinstance(data, Mapping) and isinstance(data.get("model"), Mapping):
             detail["modelId"] = str(data["model"].get("id") or "")
             detail["provider"] = str(data["model"].get("provider") or "")
+        state = self._publish_state()
+        # 真实 pi 1.12.0 的 cycle_model 响应 data 为 null，审计 detail 不能留空：
+        # 响应没给模型时回退到 get_state 的生效状态。
+        if not detail.get("modelId") and state.get("modelId"):
+            detail["modelId"] = str(state.get("modelId") or "")
+            detail["provider"] = str(state.get("provider") or detail.get("provider") or "")
         self._audit.record(
             actor="user",
             action="pi.cycle_model",
@@ -841,7 +847,6 @@ class ProjectRuntime:
             result="ok",
             detail=detail,
         )
-        state = self._publish_state()
         self._remember_session_prefs(state)
         return response
 
@@ -867,6 +872,10 @@ class ProjectRuntime:
         response = self.rpc.request(build_cycle_thinking_level())
         data = response.get("data")
         level = str(data.get("level") or "") if isinstance(data, Mapping) else ""
+        state = self._publish_state()
+        # 真实 pi 响应 data 为 null 时，以 get_state 读回的生效等级为准。
+        if not level:
+            level = str(state.get("thinkingLevel") or "")
         self._audit.record(
             actor="user",
             action="pi.cycle_thinking",
@@ -875,7 +884,6 @@ class ProjectRuntime:
             result="ok",
             detail={"level": level},
         )
-        state = self._publish_state()
         self._remember_session_prefs(state)
         return response
 

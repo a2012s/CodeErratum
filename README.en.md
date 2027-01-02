@@ -101,7 +101,7 @@ These are **known, deliberate boundaries** — please don't file them as bugs:
 Four real verification commands, all run from the repository root:
 
 ```bash
-# 1) Python core (461 cases: 454 passed + 7 skipped; the 7 skipped need a real pi binary — test_real_pi)
+# 1) Python core (463 cases: 456 passed + 7 skipped; the 7 skipped need a real pi binary — test_real_pi)
 cd picore && .venv/bin/python -m pytest -p no:cacheprovider
 
 # 2) macOS client (133 cases)
@@ -121,7 +121,7 @@ Additional notes:
 - Acceptance probe: `picore/.venv/bin/python scripts/acceptance-probe.py --md 2>/dev/null` prints a quantitative report (environment snapshot, cold-start handshake latency, per-process RSS with N concurrent projects, and how readable the port-conflict error is). It turns the automatable items of `docs/HUMAN-ACCEPTANCE.md` into repeatable measurements. It drives `fake_pi`, so RSS reflects PiMac's wrapper overhead, not model inference.
 - Package `PiMac.app`: `bash deploy/make_app_bundle.sh` (assembly + `plutil -lint` + ad-hoc signing, printing the absolute path at the end); details in §5.3.
 - Individual smoke scenarios: `node scripts/e2e-smoke.mjs --only pair` / `--only reconnect` / `--only readonly` / `--only rw`; the working directory defaults to `${TMPDIR}/pimac-web-e2e`, artifacts to `${WORK}/artifacts`.
-- Last measured run (2027-01-01): pytest `454 passed, 7 skipped`; `swift test` `Executed 133 tests, 0 failures`; `vitest run` `463 passed (32 files)`; real-pi regression `3 passed, 1 skipped` (pi 1.10.0); `node scripts/check-arch.mjs --diff`, `check-baseline-growth.mjs`, `check-doc-refs.mjs`, `check-version.mjs`, `gen-protocol-fixtures.mjs --check`, `check-event-coverage.mjs` all green.
+- Last measured run (2027-01-01): pytest `456 passed, 7 skipped`; `swift test` `Executed 133 tests, 0 failures`; `vitest run` `463 passed (32 files)`; real-pi regression `3 passed, 1 skipped` (pi 1.10.0); `node scripts/check-arch.mjs --diff`, `check-baseline-growth.mjs`, `check-doc-refs.mjs`, `check-version.mjs`, `gen-protocol-fixtures.mjs --check`, `check-event-coverage.mjs` all green.
 
 ---
 

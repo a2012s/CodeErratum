@@ -36,7 +36,7 @@ semgrep --config semgrep/pi-guard.yml --severity ERROR --error --quiet   # 安�
 按语言各跑一次，改哪端跑哪端（三端都动就都跑）：
 
 ```bash
-cd picore && .venv/bin/python -m pytest -q          # 461 个用例（454 passed + 7 skipped），全绿
+cd picore && .venv/bin/python -m pytest -q          # 463 个用例（456 passed + 7 skipped），全绿
 cd macos && swift build && swift test               # 133 个用例
 cd web && npx tsc --noEmit && npx vitest run        # 463 个单测 / 32 个文件
 ```
